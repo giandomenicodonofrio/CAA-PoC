@@ -91,3 +91,16 @@ quindi non garantiscono parità numerica bit-per-bit. Non usare score o
 stato shadow come etichetta indipendente o per selezionare annotazioni.
 Il valutatore esistente ignora le righe shadow. Protocollo e validazione
 delle soglie rimangono il prossimo sviluppo.
+
+
+## V0.13 — protocollo e notebook
+
+Usare [PROTOCOL-v0.13.md](PROTOCOL-v0.13.md) e [CAA_PoC_V013.ipynb](CAA_PoC_V013.ipynb). La nuova CLI è separata da evaluate.py; i risultati precedenti rimangono esplorativi.
+
+```bash
+python -m pip install -r research/requirements.txt
+python research/synthetic_study.py --output research/data/synthetic-v013
+python research/study.py --manifest research/data/synthetic-v013/manifest.csv --output research/results/synthetic-v013 --synthetic
+```
+
+Per dataset autorizzati: estrarre con `python research/prepare_dataset.py --zip percorso.zip --output research/data/run01`, controllare il manifest secondo il protocollo, quindi usare study.py senza --synthetic. Il notebook salva su Drive se abilitato; la CLI salva solo localmente. Directory di output nuove, mai sovrascritte. I gate minimi non sono una giustificazione di numerosità. Il bootstrap è condizionale a predizioni out-of-fold fisse; sign-flip esplorativo, non test confermativo. Nessuna personalizzazione automatica.

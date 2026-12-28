@@ -312,3 +312,8 @@ indici di prefisso, status e score. Modello presente anche sulla riga end.
 Il framework statistico non usa score shadow come feature/target.
 Le soglie sono scelte tecniche non validate. Stessa persona, contesto e
 catena sensoriale devono essere confermati dall'operatore.
+
+
+## V0.13.0 — Research Framework
+
+Protocollo in `research/PROTOCOL-v0.13.md`, notebook Colab `research/CAA_PoC_V013.ipynb`, CLI `research/study.py`. Confronto primario predefinito BLE HR + ambiente vs ambiente (logistic LOSO, complete-case, macro BA per partecipante), ablation ambientale, RMSSD e HC separati, random forest a parametri fissi. Audit esclusioni, metriche per soggetto, IC bootstrap condizionale, sign-flip esplorativo e provenienza. Dataset sintetico per verifica software; nessun risultato clinico o modello distribuito. Colab salva i risultati in Drive se autorizzato e attivato. Per dati reali, protocollo etico, osservatori indipendenti, coorte esterna e adeguata numerosità sono prerequisiti.

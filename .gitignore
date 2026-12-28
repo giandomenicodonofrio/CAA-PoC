@@ -14,3 +14,6 @@ research/data/
 research/results/
 research/manifest.csv
 __pycache__/
+
+research/.ipynb_checkpoints/
+research/*.zip
