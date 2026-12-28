@@ -8,3 +8,9 @@ android/
 .idea/
 *.iml
 coverage/
+
+# Local research datasets and outputs (never commit participant data)
+research/data/
+research/results/
+research/manifest.csv
+__pycache__/

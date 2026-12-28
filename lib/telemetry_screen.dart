@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'device_bridge.dart';
 import 'telemetry.dart';
 import 'health_panel.dart';
+import 'shadow_screen.dart';
 
 class TelemetryScreen extends StatefulWidget {
   const TelemetryScreen({super.key, required this.store});
@@ -77,7 +78,8 @@ class _TelemetryScreenState extends State<TelemetryScreen> {
           title: Text(s.mode == 'baseline' ? 'Calibrazione tecnica' : 'Osservazione'),
           subtitle: Text('${s.id} · ${(s.durationMs / 1000).round()} s · ${s.alertCount} attivazioni'),
           onTap: _busy ? null : () => Navigator.of(context).push<void>(MaterialPageRoute(
-              builder: (_) => _SessionDetails(session: s, store: widget.store))),
+              builder: (_) => _SessionDetails(session: s, store: widget.store,
+                  baselines: _sessions.where((b) => b.mode == 'baseline').toList()))),
           trailing: IconButton(tooltip: 'Cancella sessione',
               onPressed: _busy ? null : () => _delete(s.id), icon: const Icon(Icons.delete_outline)),
         ),
@@ -90,9 +92,10 @@ class _TelemetryScreenState extends State<TelemetryScreen> {
 }
 
 class _SessionDetails extends StatefulWidget {
-  const _SessionDetails({required this.session, required this.store});
+  const _SessionDetails({required this.session, required this.store, required this.baselines});
   final TelemetrySession session;
   final TelemetryStore store;
+  final List<TelemetrySession> baselines;
   @override
   State<_SessionDetails> createState() => _SessionDetailsState();
 }
@@ -156,6 +159,10 @@ class _SessionDetailsState extends State<_SessionDetails> {
         const Divider(),
         for (final r in s.rows.where((r) => r.kind == 'annotation' || r.kind == 'review'))
           ListTile(title: Text(r.code), subtitle: Text('${(r.ms / 1000).toStringAsFixed(1)} s')),
+        if (s.mode == 'observation')
+          OutlinedButton.icon(onPressed: _busy ? null : () => Navigator.of(context).push<void>(
+              MaterialPageRoute(builder: (_) => ShadowScreen(session: s, baselines: widget.baselines))),
+              icon: const Icon(Icons.analytics_outlined), label: const Text('Analisi shadow')),
         HealthPanel(session: s, store: widget.store, onChanged: () {
           if (mounted) setState(() {});
         }),

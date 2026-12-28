@@ -132,3 +132,21 @@ Android SDK minimo 26; Health Connect disponibile da Android 9 (provider install
 7. Le sessioni V0.5 restano leggibili ma non hanno timestamp assoluto, quindi non sono associabili retroattivamente. Non viene effettuato alcun adattamento sulla base della frequenza cardiaca o HRV. Non è un sistema clinicamente validato.
 
 Fonti tecniche: https://developer.android.com/health-and-fitness/health-connect/get-started e https://developer.android.com/health-and-fitness/health-connect/read-data .
+
+
+## Versione 0.7.0 — Adaptive Intelligence (shadow sperimentale)
+
+Telemetria e CSV → sessione di osservazione → Analisi shadow. Selezionare una
+calibrazione precedente separata, della stessa persona/dispositivo e contesto.
+Il replay usa mediana e MAD (scala minima 2 PCM / 0.2 m/s²) con almeno 60
+campioni validi per canale. Finestre causali di 10 s ogni 5 s, minimo 7 campioni
+per canale; punteggio RMS delle deviazioni assolute normalizzate, soglia
+tecnica 3. Se manca un canale, astensione; nessun valore imputato. CSV
+separato per audit. Non modifica interfaccia o voce; non è streaming né
+probabilità di disagio. Il replay Android non include HR/HRV.
+
+La cartella research contiene una pipeline Python locale/Colab per confrontare
+rumore, movimento, HR, HRV e fusione su annotazioni indipendenti, con
+leave-one-participant-out, robust scaling train-only e complete case
+comparabili. Vedere research/README.md. Nessun addestramento effettuato su dati
+reali, nessun modello distribuito, nessuna validazione clinica.

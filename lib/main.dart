@@ -182,7 +182,9 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
   Future<void> _startRecording() async {
     final store = _store;
     if (store == null || _recording != null || _pendingRecording != null ||
-        _recordingStarting || _recordingSaving) return;
+        _recordingStarting || _recordingSaving) {
+      return;
+    }
     final mode = await showDialog<String>(context: context, builder: (context) => AlertDialog(
       title: const Text('Nuova sessione di telemetria'),
       content: const Text('Avvia solo con consenso appropriato. Registra metriche numeriche locali, '
