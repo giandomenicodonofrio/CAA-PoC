@@ -8,6 +8,9 @@ import 'package:permission_handler/permission_handler.dart';
 import 'package:sensors_plus/sensors_plus.dart';
 
 import 'sensory_controller.dart';
+import 'profile.dart';
+import 'profile_editor.dart';
+import 'arasaac.dart';
 
 void main() => runApp(const AdaptiveApp());
 
@@ -32,6 +35,14 @@ class Choice {
   final String label, speech;
   final IconData icon;
   final Color color;
+  int? get picture => null;
+}
+
+class PersonalChoice extends Choice {
+  const PersonalChoice(super.label, super.speech, super.icon, super.color, this.symbol);
+  final int? symbol;
+  @override
+  int? get picture => symbol;
 }
 
 const choices = [
@@ -62,7 +73,10 @@ class AdaptiveScreen extends StatefulWidget {
 class _AdaptiveScreenState extends State<AdaptiveScreen>
     with WidgetsBindingObserver {
   final _tts = FlutterTts();
-  final _detector = SensoryController();
+  var _detector = SensoryController();
+  Profile _profile = const Profile();
+  ProfileStore? _store;
+  String _profileStatus = 'Caricamento profilo…';
   final _clock = Stopwatch()..start();
   StreamSubscription<NoiseReading>? _noiseSub;
   StreamSubscription<UserAccelerometerEvent>? _motionSub;
@@ -87,6 +101,60 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     unawaited(_initVoice());
+    unawaited(_loadProfile());
+  }
+
+  void _applyProfile(Profile profile) {
+    _profile = profile;
+    _detector = SensoryController(noiseThreshold: profile.noise,
+        movementThreshold: profile.motion,
+        activation: Duration(seconds: profile.activation),
+        recovery: Duration(seconds: profile.recovery));
+  }
+
+  Future<void> _loadProfile() async {
+    try {
+      final store = await ProfileStore.open();
+      Profile profile = const Profile();
+      var status = '';
+      try {
+        profile = await store.load();
+      } catch (_) {
+        status = 'Profilo non leggibile. Vocabolario base attivo; salva un nuovo profilo.';
+      }
+      if (!mounted) return;
+      _stopMonitoring();
+      setState(() {
+        _store = store;
+        _applyProfile(profile);
+        _profileStatus = status;
+      });
+    } catch (_) {
+      if (mounted) setState(() => _profileStatus =
+          'Archivio locale non disponibile. Vocabolario base attivo.');
+    }
+  }
+
+  List<Choice> get _personalChoices => _profile.words.map((word) {
+    final index = defaultWords.indexWhere((w) => w.id == word.id);
+    final base = index < 0
+        ? const Choice('', '', Icons.chat_bubble_outline, Color(0xff245e91))
+        : choices[index];
+    return PersonalChoice(word.label, word.speech, base.icon, base.color, word.picture);
+  }).toList();
+
+  Future<void> _editProfile() async {
+    final store = _store;
+    if (store == null) return;
+    _stopMonitoring();
+    final profile = await Navigator.of(context).push<Profile>(MaterialPageRoute(
+      builder: (_) => ProfileEditor(profile: _profile, store: store),
+    ));
+    if (!mounted || profile == null) return;
+    setState(() {
+      _applyProfile(profile);
+      _profileStatus = '';
+    });
   }
 
   Future<void> _initVoice() async {
@@ -331,6 +399,11 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
         title: const Text('Comunicatore'),
         actions: [
           IconButton(
+            tooltip: 'Profilo e vocabolario',
+            onPressed: _store == null ? null : _editProfile,
+            icon: const Icon(Icons.edit_note),
+          ),
+          IconButton(
             tooltip: 'Impostazioni',
             onPressed: _settings,
             icon: const Icon(Icons.settings_outlined),
@@ -377,7 +450,7 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
               Expanded(
                 child: _help
                     ? _helpCard()
-                    : _board(_compact ? quickChoices : choices),
+                    : _board(_compact ? quickChoices : _personalChoices),
               ),
               if (_phrase.isNotEmpty)
                 Padding(
@@ -388,6 +461,12 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
                 ),
               if (!_ttsReady)
                 Text(_voiceStatus, textAlign: TextAlign.center),
+              if (_profileStatus.isNotEmpty)
+                Text(_profileStatus, textAlign: TextAlign.center,
+                    style: const TextStyle(fontSize: 12)),
+              if (!_compact && !_help && _profile.words.any((w) => w.picture != null))
+                const Text(arasaacCredit, textAlign: TextAlign.center,
+                    style: TextStyle(fontSize: 10)),
             ],
           ),
         ),
@@ -415,7 +494,18 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
             child: Column(
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
-                Icon(item.icon, size: 44),
+                if (item.picture != null && _store != null)
+                  Container(
+                    width: 64, height: 64,
+                    padding: const EdgeInsets.all(4),
+                    decoration: BoxDecoration(color: Colors.white,
+                        borderRadius: BorderRadius.circular(10)),
+                    child: Image.file(_store!.image(item.picture!), fit: BoxFit.contain,
+                        errorBuilder: (_, __, ___) =>
+                            Icon(item.icon, color: item.color, size: 44)),
+                  )
+                else
+                  Icon(item.icon, size: 44),
                 const SizedBox(height: 8),
                 Flexible(
                   child: Text(item.label,

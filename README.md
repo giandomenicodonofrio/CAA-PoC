@@ -1,6 +1,6 @@
 # CAA-PoC — Comunicatore adattivo
 
-Proof of concept Flutter per Android, in italiano. Comunicazione aumentativa e alternativa (CAA), con sei bisogni base, sintesi vocale e una modalità compatta a due opzioni. **Non è un dispositivo clinicamente validato, un rilevatore di stress o un sistema di emergenza.** Destinato a sviluppo e test tecnici con adulti, non a sostituire una CAA già in uso.
+Proof of concept Flutter per Android, in italiano. Comunicazione aumentativa e alternativa (CAA), con sei bisogni base personalizzabili, sintesi vocale e una modalità compatta a due opzioni. **Non è un dispositivo clinicamente validato, un rilevatore di stress o un sistema di emergenza.** Destinato a sviluppo e test tecnici con adulti, non a sostituire una CAA già in uso.
 
 ## Avvio locale
 
@@ -26,7 +26,7 @@ Il workflow Android APK esegue analisi, test e build a ogni push su main. Se il 
 
 ## Funzioni
 
-- Griglia di sei bisogni, sempre recuperabile, con icone Material temporanee.
+- Griglia di sei bisogni, sempre recuperabile, con icone Material o pittogrammi ARASAAC selezionati esplicitamente.
 - Modalità manuale Poche parole e messaggio Parla per me, selezionato esplicitamente.
 - Sintesi vocale italiana tramite motore Android; la disponibilità offline dipende dalla voce installata. Il testo rimane visibile se la voce non funziona.
 - Sensori disattivati all'avvio, attivabili in Impostazioni. Nessun audio salvato o inviato dall'app; monitoraggio solo in primo piano, da riattivare dopo uscita in background.
@@ -45,6 +45,26 @@ Il workflow Android APK esegue analisi, test e build a ogni push su main. Se il 
 
 ## Limiti e prossimi passi
 
-Le soglie sono illustrative, non personalizzate né validate. Lo smartphone misura il proprio movimento, non lo stimming del bambino. Nessuna garanzia di latenza zero. ARASAAC, NFC, Health Connect, personalizzazione persistente e supporto iOS sono fuori dal perimetro di questa versione. Prima di test con minori: coinvolgere un professionista CAA, definire consenso, accessibilità, protocollo e criteri di sicurezza. Non limitare l'accesso a un sistema comunicativo già consolidato.
+Le soglie sono configurabili, illustrative e non validate. Lo smartphone misura il proprio movimento, non lo stimming del bambino. Nessuna garanzia di latenza zero. NFC, Health Connect, profili multipli e supporto iOS sono fuori dal perimetro di questa versione. Prima di test con minori: coinvolgere un professionista CAA, definire consenso, accessibilità, protocollo e criteri di sicurezza. Non limitare l'accesso a un sistema comunicativo già consolidato.
 
 Riferimenti tecnici: [noise_meter 5.0.2](https://pub.dev/packages/noise_meter/versions/5.0.2), [sensors_plus 6.1.0](https://pub.dev/packages/sensors_plus/versions/6.1.0), [flutter_tts](https://pub.dev/packages/flutter_tts).
+
+
+## Versione 0.2.0 — vocabolario e profilo
+
+- Aprire **Profilo e vocabolario** (icona modifica in alto). Toccare una parola per cambiarne etichetta e frase, oppure aggiungerne una. Le sei posizioni base non possono essere cancellate o riordinate; le parole aggiuntive sono eliminabili. Limite: 60 parole.
+- In Modifica parola, cercare un termine generico in italiano nel catalogo ARASAAC, scegliere il simbolo corretto e attendere la conferma del download. Confermare la parola e poi **Salva profilo**. L'associazione non è automatica. La griglia mostra le icone Material se manca l'immagine.
+- Ricerca e anteprime richiedono Internet, mentre il pittogramma selezionato viene salvato nel deposito privato dell'app e resta disponibile offline. Non inviare nomi o dati personali nella ricerca; il termine e le richieste di immagini vengono trasmessi ad ARASAAC. Le immagini scaricate non vengono eliminate automaticamente quando si modifica una parola.
+- Le soglie PCM (40–100), movimento (1–20 m/s²), durata di attivazione (1–10 s) e recupero (3–30 s) sono modificabili e ripristinabili. Salvare il profilo e riattivare il monitoraggio manualmente. Il monitoraggio e l'adattamento restano disattivati all'avvio.
+- Configurazione e immagini sono locali, non sincronizzate; disinstallare l'app può cancellarle. In questa versione non sono previsti esportazione o PIN caregiver.
+- I pittogrammi appartengono al Governo di Aragona, autore Sergio Palao, fonte ARASAAC (https://arasaac.org), licenza CC BY-NC-SA 4.0. Uso non commerciale; rispettare attribuzione e condivisione con la stessa licenza per materiali derivati. [Condizioni ufficiali](https://arasaac.org/terms-of-use). Non sono inclusi file pittografici nel repository.
+
+### Verifiche aggiuntive su dispositivo
+
+1. Aggiungere "Sì" e "No", modificare una frase e assegnare un pittogramma dopo aver verificato visivamente il risultato.
+2. Confermare le modifiche, salvare il profilo, chiudere e riaprire l'app. Verificare che parole e soglie siano mantenute.
+3. Disattivare Internet: pittogrammi selezionati e comunicazione devono restare accessibili; una nuova ricerca deve gestire l'errore.
+4. Verificare una ricerca senza risultati, annullamento delle modifiche, immagine mancante e ripristino delle soglie.
+5. Le soglie sono solo parametri di rilevamento dei segnali del dispositivo. Non calibrarle inducendo disagio in un bambino.
+
+Nota: gli APK debug generati da runner diversi possono avere firme differenti. Se Android rifiuta l'aggiornamento, non disinstallare senza considerare la perdita dei dati locali; una firma stabile e il backup del profilo sono lavori successivi.

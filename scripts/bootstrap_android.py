@@ -24,6 +24,8 @@ if not android.exists():
 
 manifest = android / "app/src/main/AndroidManifest.xml"
 text = manifest.read_text(encoding="utf-8")
+if 'android.permission.INTERNET' not in text:
+    text = text.replace("<application", '<uses-permission android:name="android.permission.INTERNET" />\n    <application', 1)
 if 'android.permission.RECORD_AUDIO' not in text:
     text = text.replace("<application", '<uses-permission android:name="android.permission.RECORD_AUDIO" />\n    <application', 1)
 if 'android.intent.action.TTS_SERVICE' not in text:
