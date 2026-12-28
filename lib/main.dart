@@ -226,15 +226,24 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    _foreground = state == AppLifecycleState.resumed;
+    if (state == AppLifecycleState.resumed) _foreground = true;
     // The Android permission dialog can temporarily mark the app inactive.
     if (state == AppLifecycleState.paused ||
         state == AppLifecycleState.hidden ||
         state == AppLifecycleState.detached) {
+      _foreground = false;
       _stopMonitoring();
       ++_speechId;
       _speaking = false;
-      unawaited(_tts.stop());
+      unawaited(_stopSpeech());
+    }
+  }
+
+  Future<void> _stopSpeech() async {
+    try {
+      await _tts.stop();
+    } catch (_) {
+      // A missing engine or plugin must not break lifecycle cleanup.
     }
   }
 
@@ -243,7 +252,7 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
     WidgetsBinding.instance.removeObserver(this);
     _stopMonitoring(notify: false);
     ++_speechId;
-    unawaited(_tts.stop());
+    unawaited(_stopSpeech());
     super.dispose();
   }
 
