@@ -31,7 +31,9 @@ class MainActivity : FlutterFragmentActivity() {
             try {
                 when (call.method) {
                     "healthStatus", "healthPermission", "healthRead", "healthSettings" -> health.handle(call, result)
-                    "bleStatus" -> result.success(SensoryService.bleStatus())
+                    "bleStatus" -> result.success(SensoryService.bleStatus() + ("supported" to
+                        (android.os.Build.VERSION.SDK_INT >= 31 &&
+                            packageManager.hasSystemFeature(android.content.pm.PackageManager.FEATURE_BLUETOOTH_LE))))
                     "bleScan", "bleChoose" -> {
                         check(lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) {
                             "Open the app before selecting a wearable"

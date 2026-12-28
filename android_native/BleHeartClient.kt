@@ -41,6 +41,9 @@ internal class BleHeartClient(
 
     private val handler = Handler(Looper.getMainLooper())
     private val adapter get() = context.getSystemService(BluetoothManager::class.java)?.adapter
+    private fun available(): Boolean = try {
+        allowed(context) && adapter?.isEnabled == true
+    } catch (_: Exception) { false }
     private data class Found(val device: BluetoothDevice, val name: String, val rssi: Int)
     private val found = linkedMapOf<String, Found>()
     private var scanner: ScanCallback? = null
@@ -53,6 +56,7 @@ internal class BleHeartClient(
     private var segment = 0
     private var ready = false
     private var lastAt: Long? = null
+    private var notBefore = 0L
     private var lastPacket: HeartPacket? = null
     private var lastRmssd: Rmssd? = null
     private val window = RrWindow()
@@ -69,7 +73,7 @@ internal class BleHeartClient(
         val rm = if (fresh) lastRmssd else null
         return mapOf("state" to state, "scanning" to (scanner != null),
             "selected" to selectedName, "ready" to ready, "locked" to locked,
-            "bpm" to p?.bpm?.takeIf { it in 1..300 && p.contact != "poor" },
+            "bpm" to p?.let { packet -> packet.bpm.takeIf { it in 1..300 && packet.contact != "poor" } },
             "contact" to p?.contact, "rr_count" to p?.rrTicks?.size,
             "rmssd" to rm?.value, "rmssd_count" to rm?.count,
             "age_ms" to if (fresh) SystemClock.elapsedRealtime() - at!! else null,
@@ -80,7 +84,7 @@ internal class BleHeartClient(
 
     fun scan() {
         check(allowed(context)) { "Bluetooth permissions required (Android 12+)" }
-        check(adapter?.isEnabled == true) { "Bluetooth disabled" }
+        check(available()) { "Bluetooth disabled" }
         check(selected == null && gatt == null) { "Disconnect first" }
         stopScan()
         found.clear()
@@ -141,7 +145,7 @@ internal class BleHeartClient(
 
     private fun connect() {
         val device = selected ?: return
-        if (!allowed(context) || adapter?.isEnabled != true) { disconnect("unavailable"); return }
+        if (!available()) { disconnect("unavailable"); return }
         closeGatt()
         val token = ++generation
         state = "connecting"
@@ -234,7 +238,7 @@ internal class BleHeartClient(
     }
 
     private fun receive(at: Long, value: ByteArray) {
-        if (!ready || SystemClock.elapsedRealtime() - at > 1000) return
+        if (!ready || at < notBefore || SystemClock.elapsedRealtime() - at > 1000) return
         val packet = parseHeartRate(value)
         if (packet == null) {
             resetWindow()
@@ -248,7 +252,8 @@ internal class BleHeartClient(
         onPacket(at, segment, packet, rm)
     }
 
-    fun resetWindow() {
+    fun resetWindow(boundary: Long = SystemClock.elapsedRealtime()) {
+        notBefore = boundary
         window.clear()
         lastAt = null
         lastPacket = null
@@ -269,7 +274,7 @@ internal class BleHeartClient(
 
     private fun lost(reason: String) {
         closeGatt()
-        if (selected == null || !allowed(context) || adapter?.isEnabled != true || retries >= 3) {
+        if (selected == null || !available() || retries >= 3) {
             disconnect(reason)
             return
         }
@@ -287,7 +292,7 @@ internal class BleHeartClient(
 
     fun checkPermission() {
         if ((scanner != null || selected != null) &&
-            (!allowed(context) || adapter?.isEnabled != true)) disconnect("unavailable")
+            !available()) disconnect("unavailable")
     }
 
     fun disconnect(reason: String = "idle") {

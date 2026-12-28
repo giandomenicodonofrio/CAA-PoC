@@ -85,8 +85,13 @@ class SensoryService : Service(), SensorEventListener {
             }
         }
 
-        fun bleStatus(): Map<String, Any?> = active?.ble?.snapshot(active?.session != null) ?:
-            mapOf("state" to "service_off", "ready" to false, "devices" to emptyList<Any>())
+        fun bleStatus(): Map<String, Any?> {
+            val service = active
+            return service?.ble?.snapshot(service.session != null) ?: mapOf(
+                "state" to if (service != null) "idle" else "service_off",
+                "locked" to (service?.session != null),
+                "ready" to false, "devices" to emptyList<Any>())
+        }
 
         fun bleScan() {
             val service = active ?: error("Start sensory monitoring first")
@@ -129,7 +134,7 @@ class SensoryService : Service(), SensorEventListener {
         }
         val existing = ble
         if (existing != null) return existing
-        startForeground(NOTIFICATION_ID, notification(),
+        startForeground(NOTIFICATION_ID, notification(true),
             ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE or
                 ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
         return BleHeartClient(this) { at, segment, packet, rmssd ->
@@ -204,7 +209,7 @@ class SensoryService : Service(), SensorEventListener {
         return START_NOT_STICKY
     }
 
-    private fun notification(): Notification {
+    private fun notification(includeBle: Boolean = ble != null): Notification {
         val open = PendingIntent.getActivity(this, 9301,
             Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
@@ -214,7 +219,7 @@ class SensoryService : Service(), SensorEventListener {
         return Notification.Builder(this, CHANNEL)
             .setSmallIcon(android.R.drawable.ic_btn_speak_now)
             .setContentTitle("Monitoraggio sensoriale CAA")
-            .setContentText("Microfono e movimento · elaborazione locale")
+            .setContentText(if (includeBle) "Microfono e movimento · BLE abilitato" else "Microfono e movimento · elaborazione locale")
             .setContentIntent(open).setOngoing(true).setOnlyAlertOnce(true)
             .setVisibility(Notification.VISIBILITY_PRIVATE)
             .addAction(Notification.Action.Builder(android.R.drawable.ic_media_pause, "Ferma", stop).build())
@@ -264,10 +269,10 @@ class SensoryService : Service(), SensorEventListener {
         require(mode in listOf("baseline", "observation", "wearable", "ble"))
         if (mode == "ble") check(ble?.isReady == true) { "Connect the heart sensor first" }
         ble?.stopScan()
-        ble?.resetWindow()
         val dir = File(filesDir, "telemetry-v1")
         check((dir.listFiles()?.count { it.name.endsWith(".json") } ?: 0) < 20) { "Archive full" }
         val now = SystemClock.elapsedRealtime()
+        ble?.resetWindow(now)
         engine.reset()
         val candidate = SensorySession(if (mode == "wearable" || mode == "ble") "observation" else mode, engine, now,
             if (mode == "wearable") System.currentTimeMillis() else null, dir, mode == "ble")
