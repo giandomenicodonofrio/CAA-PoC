@@ -50,7 +50,7 @@ class HealthBridge(private val activity: MainActivity) {
         when (call.method) {
             "healthStatus" -> result.success(status())
             "healthSettings" -> {
-                activity.startActivity(Intent(HealthConnectClient.getHealthConnectSettingsAction()))
+                activity.startActivity(Intent(HealthConnectClient.ACTION_HEALTH_CONNECT_SETTINGS))
                 result.success(null)
             }
             "healthPermission" -> {
