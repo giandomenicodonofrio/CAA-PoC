@@ -49,6 +49,20 @@ class StudyTests(unittest.TestCase):
             y, _, _ = load_study(manifest)
             self.assertEqual(original.iloc[0].noise_pcm, y.iloc[0].noise_pcm)
 
+    def test_empty_eligible_dataset_and_synthetic_guard(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            manifest = generate(root / "data", participants=1)
+            path = next((manifest.parent / "sessions").glob("*.csv"))
+            a = pd.read_csv(path, dtype={"session_id": str})
+            a.loc[a.kind == "end", "event_code"] = "interrupted_checkpoint"
+            a.to_csv(path, index=False)
+            with self.assertRaises(ValueError):
+                run(manifest, root / "unmarked")
+            report = run(manifest, root / "empty", synthetic=True)
+            self.assertEqual(report["annotations"], 0)
+            self.assertEqual(report["comparisons"][PRIMARY]["status"], "insufficient_data")
+
     def test_paired_statistics_and_minimum(self):
         self.assertIsNone(paired_summary([.1, .2]))
         a = paired_summary(np.zeros(10), draws=100)

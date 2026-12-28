@@ -6,6 +6,7 @@ Run only on synthetic or authorized data; outputs contain pseudonymous rows.
 import argparse
 import hashlib
 import itertools
+from importlib.metadata import version
 import json
 import platform
 import re
@@ -176,8 +177,9 @@ def paired_summary(differences, draws=BOOTSTRAPS):
 
 def evaluate_comparison(data, name, feature_sets, primary=False):
     cols = list(dict.fromkeys(c for fs in feature_sets.values() for c in fs))
-    rows = data.dropna(subset=cols).copy()
-    rows = rows[np.isfinite(rows[cols]).all(axis=1)]
+    rows = data.copy()
+    rows[cols] = rows[cols].apply(pd.to_numeric, errors="coerce")
+    rows = rows.loc[np.isfinite(rows[cols].to_numpy(dtype=float)).all(axis=1)].copy()
     groups = sorted(rows.participant_id.unique())
     both = [g for g in groups if rows[rows.participant_id == g].label.nunique() == 2]
     minimum_groups = 10 if primary else 5
@@ -249,6 +251,12 @@ def comparisons(data):
 
 
 def run(manifest, output, synthetic=False, include_shadow=False):
+    manifest = Path(manifest)
+    declared = read_manifest(manifest)
+    fixture_ids = declared.participant_id.str.startswith("SYN-")
+    if (fixture_ids.any() and not fixture_ids.all()) or (
+            not synthetic and (fixture_ids.any() or (manifest.parent / "SYNTHETIC.txt").exists())):
+        raise ValueError("Synthetic data must be marked synthetic and never mixed with research data")
     data, audit, hashes = load_study(manifest, include_shadow)
     output = Path(output)
     output.mkdir(parents=True, exist_ok=False)
@@ -259,6 +267,9 @@ def run(manifest, output, synthetic=False, include_shadow=False):
     predictions, subjects = [], []
     for name, subset, sets, primary in comparisons(data):
         result, p, s = evaluate_comparison(subset, name, sets, primary)
+        if include_shadow and primary and result.get("paired_fusion_minus_environment"):
+            result["paired_fusion_minus_environment"].pop("exploratory_p_two_sided", None)
+            result["paired_fusion_minus_environment"].pop("method", None)
         report["comparisons"][name] = result
         predictions.extend(p)
         subjects.extend(s)
@@ -276,6 +287,7 @@ def run(manifest, output, synthetic=False, include_shadow=False):
     provenance = {"protocol": PROTOCOL, "seed": SEED, "bootstrap_draws": BOOTSTRAPS,
                   "commit": commit, "python": platform.python_version(),
                   "numpy": np.__version__, "pandas": pd.__version__, "sklearn": sklearn.__version__,
+                  "matplotlib": version("matplotlib"),
                   "manifest_sha256": sha256(Path(manifest)), "session_sha256": hashes,
                   "source_sha256": {p.name: sha256(p) for p in (Path(__file__), Path(__file__).with_name("evaluate.py"))}}
     (output / "provenance.json").write_text(json.dumps(provenance, indent=2), encoding="utf-8")
@@ -288,10 +300,18 @@ def run(manifest, output, synthetic=False, include_shadow=False):
              f"Primary status: {primary['status']}; complete rows: {primary['complete_rows']}; "
              f"participants with both labels: {primary['participants_with_both_labels']}."]
     effect = primary.get("paired_fusion_minus_environment")
+    if include_shadow:
+        lines.append("SENSITIVITY ANALYSIS including shadow observations; not the primary protocol.")
     if effect:
         lines.append(f"Paired macro BA delta: {effect['delta_macro_ba']:.4f}; conditional 95% CI: "
-                     f"{effect['conditional_ci95']}; exploratory two-sided sign-flip p: "
-                     f"{effect['exploratory_p_two_sided']:.4g}.")
+                     f"{effect['conditional_ci95']}.")
+        if "exploratory_p_two_sided" in effect:
+            lines.append(f"Exploratory two-sided sign-flip p: {effect['exploratory_p_two_sided']:.4g}.")
+    lines += ["", "| Comparison | Complete rows | Both-label participants | Status |",
+              "|---|---:|---:|---|"]
+    for name, result in report["comparisons"].items():
+        lines.append(f"| {name} | {result['complete_rows']} | "
+                     f"{result['participants_with_both_labels']} | {result['status']} |")
     lines += ["", "Intervals resample fixed held-out participant metrics; overlapping training folds "
               "and model-training uncertainty are not captured. Sign-flip requires sign exchangeability.",
               "False-positive rates refer only to annotated negatives, not alarms per hour.",
