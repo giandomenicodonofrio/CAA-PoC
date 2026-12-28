@@ -22,6 +22,9 @@ jobs:
           cache: true
       - name: Check scaffold patcher
         run: python3 -m unittest discover -s scripts -p 'test_*.py'
+      - uses: android-actions/setup-android@v4
+        with:
+          packages: 'platform-tools'
       - name: Install Android SDK and NDK
         run: sdkmanager 'platforms;android-36' 'build-tools;36.0.0' 'ndk;27.0.12077973'
       - run: python3 scripts/bootstrap_android.py
@@ -62,6 +65,13 @@ jobs:
         with:
           name: CAA-PoC-android-debug
           path: apk
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v4
+        with:
+          packages: 'platform-tools'
       - name: Enable KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
