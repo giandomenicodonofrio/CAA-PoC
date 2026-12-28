@@ -90,3 +90,15 @@ Serve GitHub CLI autenticata. In alternativa creare manualmente il secret nella 
 
 ### Verifica V0.3
 Provare associazione di due tag, tag sconosciuto, ripetizioni, stop e background, disattivazione NFC, modifica della frase associata, esportazione/importazione (anche in modalità aereo), file corrotto, migrazione dal profilo v0.2. NFC e SAF sono implementati via canale Android nativo; i test automatici coprono modello e backup, non hardware.
+
+
+## Versione 0.4.0 — Comunicazione evoluta
+
+- **Componi frase** apre un comunicatore separato dalla griglia dei bisogni, disponibile anche in modalità compatta e senza archivio locale.
+- Toccare parole in sequenza (es. Io → Voglio → Acqua), ascoltare con Parla, rimuovere l'ultima parola o cancellare la frase. Massimo 12 elementi. Nessuna correzione grammaticale o predizione automatica: l'ordine è scelto dall'utente.
+- Parole base aggiuntive disponibili nel compositore, categorie semantiche e filtro Preferiti. Sì e No sono risposte dirette anche nella home. Non attivano i sensori.
+- Dal profilo, ogni parola personalizzabile ha categoria, preferito e frammento di frase distinto dalla frase TTS diretta. Il frammento usa l'etichetta se non compilato.
+- I nuovi campi sono opzionali nei vecchi profili e vengono conservati nei backup. Le sei posizioni originali non cambiano. Le parole fisse del compositore non sono modificabili in questa versione e usano icone Material; i pittogrammi assegnati al vocabolario personale sono riutilizzati offline.
+- La bozza resta solo in memoria durante la schermata; uscendo si perde. Il monitoraggio viene fermato entrando nel compositore e va riattivato manualmente. Verificare su telefono la leggibilità con testo grande, la selezione delle categorie, i preferiti, l'ordine delle parole, le risposte rapide e la sintesi offline.
+
+Corretto anche un errore di sintassi del modello Profile introdotto nella V0.3, oltre alle segnalazioni di analisi statica. I test NFC e backup restano nella pipeline.

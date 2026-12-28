@@ -13,6 +13,7 @@ import 'profile_editor.dart';
 import 'arasaac.dart';
 import 'nfc_screen.dart';
 import 'backup_screen.dart';
+import 'composer_screen.dart';
 
 void main() => runApp(const AdaptiveApp());
 
@@ -178,6 +179,13 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
           ? NfcScreen(profile: _profile, store: store,
               onSpeak: _speak, onProfile: _acceptProfile)
           : BackupScreen(profile: _profile, store: store, onProfile: _acceptProfile),
+    ));
+  }
+
+  Future<void> _openComposer() async {
+    _stopMonitoring();
+    await Navigator.of(context).push<void>(MaterialPageRoute(
+      builder: (_) => ComposerScreen(profile: _profile, store: _store, onSpeak: _speak),
     ));
   }
 
@@ -471,6 +479,18 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
                     ),
                   ],
                 ),
+              if (!_help)
+                Row(children: [
+                  Expanded(child: OutlinedButton.icon(
+                    onPressed: _openComposer,
+                    icon: const Icon(Icons.chat_bubble_outline),
+                    label: const Text('Componi frase'),
+                  )),
+                  const SizedBox(width: 8),
+                  OutlinedButton(onPressed: () => _speak('Sì'), child: const Text('Sì')),
+                  const SizedBox(width: 4),
+                  OutlinedButton(onPressed: () => _speak('No'), child: const Text('No')),
+                ]),
               if (alert && !_help)
                 Padding(
                   padding: const EdgeInsets.symmetric(vertical: 4),
@@ -510,10 +530,10 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
   Widget _board(List<Choice> items) => GridView.builder(
         itemCount: items.length,
         gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-          crossAxisCount: items.length == 2 ? 1 : 2,
+          crossAxisCount: _compact ? 1 : 2,
           crossAxisSpacing: 12,
           mainAxisSpacing: 12,
-          mainAxisExtent: items.length == 2 ? 144 : 136,
+          mainAxisExtent: _compact ? 144 : 136,
         ),
         itemBuilder: (context, index) {
           final item = items[index];

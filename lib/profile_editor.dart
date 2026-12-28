@@ -77,7 +77,8 @@ class _ProfileEditorState extends State<ProfileEditor> {
             leading: _words[i].picture == null ? const Icon(Icons.image_outlined) :
                 Image.file(widget.store.image(_words[i].picture!), width: 44, height: 44,
                     errorBuilder: (_, __, ___) => const Icon(Icons.image_outlined)),
-            title: Text(_words[i].label), subtitle: Text(_words[i].speech),
+            title: Text(_words[i].label),
+            subtitle: Text('${_words[i].category} · ${_words[i].speech}'),
             onTap: _saving ? null : () => _edit(i),
             trailing: i < 6 ? const Icon(Icons.edit_outlined) :
                 IconButton(tooltip: 'Elimina ${_words[i].label}',
@@ -121,22 +122,27 @@ class _WordEditorState extends State<_WordEditor> {
   late final _speech = TextEditingController(text: widget.word?.speech ?? '');
   late final _query = TextEditingController(text: widget.word?.label ?? '');
   late int? _selected = widget.word?.picture;
+  late final _token = TextEditingController(text: widget.word?.token ?? '');
+  late String _category = widget.word?.category ?? 'Altro';
+  late bool _favorite = widget.word?.favorite ?? false;
   List<Pictogram> _results = [];
   bool _busy = false;
   String _status = 'La ricerca è online. Usa termini generici, non dati personali.';
   @override
   void dispose() {
-    _label.dispose(); _speech.dispose(); _query.dispose(); super.dispose();
+    _label.dispose(); _speech.dispose(); _query.dispose(); _token.dispose(); super.dispose();
   }
   Future<void> _search() async {
     if (_busy || _query.text.trim().isEmpty) return;
     setState(() { _busy = true; _results = []; _status = 'Ricerca…'; });
     try {
       final result = await Arasaac.search(_query.text);
-      if (mounted) setState(() {
-        _results = result;
-        _status = result.isEmpty ? 'Nessun risultato' : 'Seleziona il simbolo corretto';
-      });
+      if (mounted) {
+        setState(() {
+          _results = result;
+          _status = result.isEmpty ? 'Nessun risultato' : 'Seleziona il simbolo corretto';
+        });
+      }
     } catch (_) {
       if (mounted) {
         setState(() => _status = 'Ricerca non riuscita. Verifica la connessione.');
@@ -150,9 +156,11 @@ class _WordEditorState extends State<_WordEditor> {
     setState(() { _busy = true; _status = 'Download…'; });
     try {
       await Arasaac.download(widget.store, pic.id);
-      if (mounted) setState(() {
-        _selected = pic.id; _status = 'Pittogramma salvato sul dispositivo';
-      });
+      if (mounted) {
+        setState(() {
+          _selected = pic.id; _status = 'Pittogramma salvato sul dispositivo';
+        });
+      }
     } catch (_) {
       if (mounted) {
         setState(() => _status = 'Download non riuscito. Simbolo precedente mantenuto.');
@@ -171,6 +179,16 @@ class _WordEditorState extends State<_WordEditor> {
       TextFormField(controller: _speech, maxLength: 240, maxLines: 2,
           decoration: const InputDecoration(labelText: 'Frase pronunciata'),
           validator: (v) => v == null || v.trim().isEmpty ? 'Campo obbligatorio' : null),
+      TextFormField(controller: _token, maxLength: 80,
+          decoration: const InputDecoration(labelText: 'Parola nel compositore',
+              helperText: 'Se vuota, usa l’etichetta')),
+      DropdownButtonFormField<String>(
+          value: _category,
+          decoration: const InputDecoration(labelText: 'Categoria'),
+          items: wordCategories.map((c) => DropdownMenuItem(value: c, child: Text(c))).toList(),
+          onChanged: _busy ? null : (v) => setState(() => _category = v ?? 'Altro')),
+      SwitchListTile(title: const Text('Preferito'), value: _favorite,
+          onChanged: _busy ? null : (v) => setState(() => _favorite = v)),
       if (_selected != null) ...[
         Image.file(widget.store.image(_selected!), height: 100, fit: BoxFit.contain,
             errorBuilder: (_, __, ___) => const Icon(Icons.image_not_supported)),
@@ -181,7 +199,9 @@ class _WordEditorState extends State<_WordEditor> {
         if (!_form.currentState!.validate()) return;
         Navigator.pop(context, Word(
             widget.word?.id ?? 'custom-${DateTime.now().microsecondsSinceEpoch}',
-            _label.text.trim(), _speech.text.trim(), picture: _selected));
+            _label.text.trim(), _speech.text.trim(), picture: _selected,
+            category: _category, favorite: _favorite,
+            token: _token.text.trim().isEmpty ? null : _token.text.trim()));
       }, child: const Text('Conferma parola')),
       const Divider(),
       TextField(controller: _query, maxLength: 80,

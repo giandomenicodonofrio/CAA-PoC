@@ -2,18 +2,34 @@ import 'dart:convert';
 import 'dart:io';
 import 'package:path_provider/path_provider.dart';
 
+const wordCategories = ['Bisogni', 'Azioni', 'Persone', 'Oggetti', 'Emozioni', 'Risposte', 'Altro'];
+
 class Word {
-  const Word(this.id, this.label, this.speech, {this.picture});
-  final String id, label, speech;
+  const Word(this.id, this.label, this.speech, {
+    this.picture, this.category = 'Bisogni', this.favorite = false, this.token,
+  });
+  final String id, label, speech, category;
   final int? picture;
-  Map<String, Object?> toJson() =>
-      {'id': id, 'label': label, 'speech': speech, 'picture': picture};
+  final bool favorite;
+  final String? token;
+  String get fragment => token ?? label;
+
+  Map<String, Object?> toJson() => {
+    'id': id, 'label': label, 'speech': speech, 'picture': picture,
+    'category': category, 'favorite': favorite, 'token': token,
+  };
+
   factory Word.fromJson(Map<String, dynamic> j) {
     final w = Word(j['id'] as String, j['label'] as String,
-        j['speech'] as String, picture: j['picture'] as int?);
+        j['speech'] as String, picture: j['picture'] as int?,
+        category: j['category'] as String? ?? 'Bisogni',
+        favorite: j['favorite'] as bool? ?? false,
+        token: j['token'] as String?);
     if (w.id.isEmpty || w.label.trim().isEmpty || w.label.length > 40 ||
         w.speech.trim().isEmpty || w.speech.length > 240 ||
-        (w.picture != null && w.picture! <= 0)) {
+        (w.picture != null && w.picture! <= 0) ||
+        !wordCategories.contains(w.category) ||
+        (w.token != null && (w.token!.trim().isEmpty || w.token!.length > 80))) {
       throw const FormatException('Parola non valida');
     }
     return w;
@@ -49,11 +65,13 @@ class Profile {
     }
     return null;
   }
+
   Map<String, Object?> toJson() => {
     'version': 1, 'words': words.map((w) => w.toJson()).toList(),
     'noise': noise, 'motion': motion, 'activation': activation, 'recovery': recovery,
     'tags': tags,
   };
+
   factory Profile.fromJson(Map<String, dynamic> j) {
     if (j['version'] != 1) throw const FormatException('Versione non valida');
     final words = (j['words'] as List).map((w) =>
@@ -71,31 +89,7 @@ class Profile {
     }
     final tags = Map<String, String>.from(j['tags'] as Map? ?? {});
     if (tags.length > 200 || tags.entries.any((e) =>
-        !RegExp(r'^(?:[0-9A-F]{2}){1,32}
-  }
-}
-
-class ProfileStore {
-  ProfileStore(this.dir);
-  final Directory dir;
-  static Future<ProfileStore> open() async =>
-      ProfileStore(await getApplicationSupportDirectory());
-  File get config => File('${dir.path}/profile-v1.json');
-  File image(int id) => File('${dir.path}/arasaac-$id.png');
-  Future<Profile> load() async {
-    if (!await config.exists()) return const Profile();
-    return Profile.fromJson(Map<String, dynamic>.from(
-        jsonDecode(await config.readAsString()) as Map));
-  }
-  Future<void> save(Profile profile) async {
-    Profile.fromJson(profile.toJson());
-    await dir.create(recursive: true);
-    final tmp = File('${config.path}.tmp');
-    await tmp.writeAsString(jsonEncode(profile.toJson()), flush: true);
-    await tmp.rename(config.path);
-  }
-}
-).hasMatch(e.key) || !ids.contains(e.value))) {
+        !RegExp(r'^(?:[0-9A-F]{2}){1,32}$').hasMatch(e.key) || !ids.contains(e.value))) {
       throw const FormatException('Associazioni NFC non valide');
     }
     return Profile(words: List.unmodifiable(words), noise: n, motion: m,
