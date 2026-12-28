@@ -24,6 +24,33 @@ if not android.exists():
 
 manifest = android / "app/src/main/AndroidManifest.xml"
 text = manifest.read_text(encoding="utf-8")
+for permission in ("READ_HEART_RATE", "READ_HEART_RATE_VARIABILITY"):
+    name = f"android.permission.health.{permission}"
+    if name not in text:
+        text = text.replace("<application", f'<uses-permission android:name="{name}" />\n    <application', 1)
+if "com.google.android.apps.healthdata" not in text:
+    package = '<package android:name="com.google.android.apps.healthdata" />'
+    if "<queries>" in text:
+        text = text.replace("<queries>", "<queries>\n        " + package, 1)
+    else:
+        text = text.replace("</manifest>", "<queries>" + package + "</queries>\n</manifest>")
+if ".PermissionsRationaleActivity" not in text:
+    text = text.replace("</application>", """
+        <activity android:name=".PermissionsRationaleActivity" android:exported="true">
+            <intent-filter>
+                <action android:name="androidx.health.ACTION_SHOW_PERMISSIONS_RATIONALE" />
+            </intent-filter>
+        </activity>
+        <activity-alias android:name=".ViewPermissionUsageActivity"
+            android:exported="true"
+            android:targetActivity=".PermissionsRationaleActivity"
+            android:permission="android.permission.START_VIEW_PERMISSION_USAGE">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW_PERMISSION_USAGE" />
+                <category android:name="android.intent.category.HEALTH_PERMISSIONS" />
+            </intent-filter>
+        </activity-alias>
+    </application>""", 1)
 if 'android.permission.NFC' not in text:
     text = text.replace("<application", '<uses-permission android:name="android.permission.NFC" />\n    <uses-feature android:name="android.hardware.nfc" android:required="false" />\n    <application', 1)
 if 'android.permission.INTERNET' not in text:
@@ -54,10 +81,16 @@ gradle = android / "app/build.gradle.kts"
 if not gradle.exists():
     gradle = android / "app/build.gradle"
 source = gradle.read_text(encoding="utf-8")
-source = re.sub(r'minSdk\s*=\s*flutter\.minSdkVersion', 'minSdk = 24', source)
-source = re.sub(r'minSdkVersion\s+flutter\.minSdkVersion', 'minSdkVersion 24', source)
+source = re.sub(r'minSdk\s*=\s*(?:flutter\.minSdkVersion|24)', 'minSdk = 26', source)
+source = re.sub(r'minSdkVersion\s+(?:flutter\.minSdkVersion|24)', 'minSdkVersion 26', source)
+if "androidx.health.connect:connect-client" not in source:
+    if gradle.suffix == ".kts":
+        source += '\n dependencies {\n    implementation("androidx.health.connect:connect-client:1.1.0")\n    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")\n}\n'
+    else:
+        source += '\n dependencies {\n    implementation "androidx.health.connect:connect-client:1.1.0"\n    implementation "org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1"\n}\n'
 gradle.write_text(source, encoding="utf-8")
 activity = android / "app/src/main/kotlin/com/giandomenicodonofrio/aac_adaptive_poc/MainActivity.kt"
 activity.parent.mkdir(parents=True, exist_ok=True)
-shutil.copyfile(ROOT / "android_native/MainActivity.kt", activity)
+for name in ("MainActivity.kt", "HealthBridge.kt", "PermissionsRationaleActivity.kt"):
+    shutil.copyfile(ROOT / "android_native" / name, activity.parent / name)
 print("Android scaffold ready. Run flutter pub get, then flutter run.")

@@ -117,3 +117,18 @@ Strumenti → **Avvia sessione sensoriale**. Seleziona Osservazione o Calibrazio
 - Verificare su telefono: sessione senza microfono, stop e background, valori mancanti, TTS, annotazioni, conferme duplicate, grafici, export CSV, cancellazione e limite archivio. I test unitari non verificano il comportamento hardware.
 
 La calibrazione descrive una baseline tecnica del dispositivo; non dimostra che il segnale rilevi stress, emozioni o sovraccarico. Le future analisi devono separare osservazioni indipendenti, sessioni e partecipanti e considerare i dati mancanti.
+
+
+## Versione 0.6.0 — Health Connect (wearable)
+
+Android SDK minimo 26; Health Connect disponibile da Android 9 (provider installato/aggiornato) o integrato da Android 14. L'app non si connette direttamente a un orologio: un'app del produttore deve scrivere dati in Health Connect. In assenza di dati o permessi, la CAA resta indipendente.
+
+1. Assicurarsi che account, wearable e persona osservata coincidano; non usare i dati del caregiver come dati del bambino.
+2. Strumenti → Avvia sessione sensoriale → **Osservazione + wearable**. Confermare l'abilitazione: viene conservato un riferimento temporale assoluto locale solo per questa modalità.
+3. Terminare la sessione, sincronizzare il wearable tramite la sua app, aprire Telemetria e CSV → dettaglio sessione → Wearable. Autorizzare separatamente frequenza cardiaca e HRV RMSSD, secondo disponibilità.
+4. Importare i dati della finestra, esaminare il numero di campioni e confermare il salvataggio. Si possono ripetere le importazioni per dati arrivati in ritardo; ogni conferma sostituisce la precedente importazione, non somma duplicati. Origini diverse restano separate per pacchetto sorgente; l'origine non certifica l'identità della persona o la qualità del sensore.
+5. Il CSV schema 2 estende il precedente con heart_rate_bpm, hrv_rmssd_ms, health_source, age_at_read_ms. Le righe wearable sono distinte e hanno elapsed_ms relativo alla sessione, senza timestamp assoluti esportati. Ordinare per elapsed_ms in analisi; non interpolare valori mancanti senza un protocollo. Età al momento della lettura non equivale alla latenza di sincronizzazione. Se l'orologio del telefono cambia oltre 2 s durante la sessione, il riferimento viene rimosso; l'allineamento resta approssimativo.
+6. Rimuovi dati cardiaci e riferimento temporale cancella l'associazione locale, non i dati originali Health Connect. Revoca permessi nelle impostazioni Health Connect; la revoca non elimina copie già salvate. Nessuna lettura in background, nessuna scrittura in Health Connect, nessun invio dati a server dell'app. L'archivio telemetria è escluso dalle regole di backup standard Android. CSV non cifrato. Usare solo con consenso appropriato; test tecnici con adulti.
+7. Le sessioni V0.5 restano leggibili ma non hanno timestamp assoluto, quindi non sono associabili retroattivamente. Non viene effettuato alcun adattamento sulla base della frequenza cardiaca o HRV. Non è un sistema clinicamente validato.
+
+Fonti tecniche: https://developer.android.com/health-and-fitness/health-connect/get-started e https://developer.android.com/health-and-fitness/health-connect/read-data .

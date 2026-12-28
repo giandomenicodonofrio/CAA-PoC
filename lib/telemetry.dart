@@ -3,6 +3,7 @@ import 'dart:io';
 import 'dart:math';
 import 'dart:typed_data';
 import 'profile.dart';
+import 'wearable.dart';
 
 const telemetryModes = ['observation', 'baseline'];
 const observationCodes = ['observed_discomfort', 'observed_no_discomfort', 'uncertain'];
@@ -32,12 +33,28 @@ class TelemetryRow {
 class TelemetrySession {
   TelemetrySession({required this.id, required this.mode,
     required this.noiseThreshold, required this.motionThreshold,
-    required this.activation, required this.recovery});
+    required this.activation, required this.recovery, this.wearableStartMs});
   static const maxDurationMs = 15 * 60 * 1000;
   static const maxRows = 3000;
   final String id, mode;
   final double noiseThreshold, motionThreshold;
   final int activation, recovery;
+  int? wearableStartMs;
+  List<WearablePoint> wearablePoints = const [];
+  bool get canImportWearable => wearableStartMs != null && durationMs > 0;
+
+  void replaceWearable(List<WearablePoint> points) {
+    if (!canImportWearable || points.length > 10000 ||
+        points.any((p) => !p.valid || p.elapsedMs > durationMs)) {
+      throw const FormatException('Dati wearable non validi');
+    }
+    wearablePoints = List.unmodifiable(points);
+  }
+
+  void clearWearable() {
+    wearablePoints = const [];
+    wearableStartMs = null;
+  }
   final List<TelemetryRow> _rows = [];
   List<TelemetryRow> get rows => List.unmodifiable(_rows);
   Iterable<TelemetryRow> get samples => _rows.where((r) => r.kind == 'sample');
@@ -52,12 +69,13 @@ class TelemetrySession {
       !_rows.any((r) => r.kind == 'review' && r.alertId == _latestAlert);
   int get unreviewed => alertCount - reviewed;
 
-  factory TelemetrySession.start(Profile p, String mode) {
+  factory TelemetrySession.start(Profile p, String mode, {int? wearableStartMs}) {
     if (!telemetryModes.contains(mode)) throw ArgumentError('mode');
     final id = Random.secure().nextInt(1 << 30).toRadixString(16).padLeft(8, '0') +
         Random.secure().nextInt(1 << 30).toRadixString(16).padLeft(8, '0');
     return TelemetrySession(id: id, mode: mode, noiseThreshold: p.noise,
-        motionThreshold: p.motion, activation: p.activation, recovery: p.recovery);
+        motionThreshold: p.motion, activation: p.activation, recovery: p.recovery,
+        wearableStartMs: wearableStartMs);
   }
   bool _append(TelemetryRow row) {
     if (full || row.ms < durationMs || row.ms > maxDurationMs) return false;
@@ -105,6 +123,8 @@ class TelemetrySession {
     'schema': 1, 'id': id, 'mode': mode, 'noise_threshold': noiseThreshold,
     'motion_threshold': motionThreshold, 'activation_s': activation,
     'recovery_s': recovery, 'rows': _rows.map((r) => r.toJson()).toList(),
+    'wearable_start_ms': wearableStartMs,
+    'wearable_points': wearablePoints.map((p) => p.toJson()).toList(),
   };
   factory TelemetrySession.fromJson(Map<String, dynamic> j) {
     if (j['schema'] != 1) throw const FormatException('Schema');
@@ -116,7 +136,8 @@ class TelemetrySession {
     final session = TelemetrySession(id: id, mode: mode,
         noiseThreshold: (j['noise_threshold'] as num).toDouble(),
         motionThreshold: (j['motion_threshold'] as num).toDouble(),
-        activation: j['activation_s'] as int, recovery: j['recovery_s'] as int);
+        activation: j['activation_s'] as int, recovery: j['recovery_s'] as int,
+        wearableStartMs: j['wearable_start_ms'] as int?);
     for (final item in j['rows'] as List) {
       final row = TelemetryRow.fromJson(Map<String, dynamic>.from(item as Map));
       if (!session._append(row)) throw const FormatException('Riga non valida');
@@ -124,16 +145,26 @@ class TelemetrySession {
         session._latestAlert = row.alertId;
       }
     }
+    final points = (j['wearable_points'] as List? ?? []).map((p) =>
+        WearablePoint.fromJson(Map<String, dynamic>.from(p as Map))).toList();
+    if (points.isNotEmpty) session.replaceWearable(points);
     return session;
   }
   Uint8List csv() {
     final out = StringBuffer('schema,session_id,mode,elapsed_ms,kind,noise_pcm,movement_m_s2,'
         'detector_state,event_code,alert_id,tts_active,noise_threshold,movement_threshold,'
-        'activation_s,recovery_s\r\n');
+        'activation_s,recovery_s,heart_rate_bpm,hrv_rmssd_ms,health_source,age_at_read_ms\r\n');
     for (final r in _rows) {
-      out.writeln([1, id, mode, r.ms, r.kind, r.noise?.toStringAsFixed(3) ?? '',
+      out.writeln([2, id, mode, r.ms, r.kind, r.noise?.toStringAsFixed(3) ?? '',
         r.motion?.toStringAsFixed(3) ?? '', r.state, r.code, r.alertId ?? '',
-        r.tts ? 1 : 0, noiseThreshold, motionThreshold, activation, recovery].join(','));
+        r.tts ? 1 : 0, noiseThreshold, motionThreshold, activation, recovery,
+        '', '', '', ''].join(','));
+    }
+    for (final p in wearablePoints) {
+      out.writeln([2, id, mode, p.elapsedMs, 'wearable', '', '', '', '', '', '',
+        noiseThreshold, motionThreshold, activation, recovery,
+        p.metric == 'heart_rate_bpm' ? p.value : '',
+        p.metric == 'hrv_rmssd_ms' ? p.value : '', p.source, p.ageAtReadMs].join(','));
     }
     return Uint8List.fromList(utf8.encode(out.toString()));
   }

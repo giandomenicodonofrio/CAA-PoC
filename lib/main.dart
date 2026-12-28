@@ -192,14 +192,31 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
       actions: [
         TextButton(onPressed: () => Navigator.pop(context), child: const Text('Annulla')),
         TextButton(onPressed: () => Navigator.pop(context, 'baseline'), child: const Text('Calibrazione')),
+        TextButton(onPressed: () => Navigator.pop(context, 'wearable'), child: const Text('Osservazione + wearable')),
         FilledButton(onPressed: () => Navigator.pop(context, 'observation'), child: const Text('Osservazione')),
       ],
     ));
     if (!mounted || mode == null) return;
+    if (mode == 'wearable') {
+      final consent = await showDialog<bool>(context: context, builder: (context) => AlertDialog(
+        title: const Text('Abilitare dati cardiaci per questa sessione?'),
+        content: const Text('Viene conservato l’orario di inizio locale per associare, solo su richiesta, '
+            'i dati Health Connect della stessa persona osservata. Usa un account e un wearable '
+            'della persona corretta; non collegare dati del caregiver a quelli del bambino. '
+            'Il dato non modifica l’interfaccia.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Annulla')),
+          FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('Continua')),
+        ],
+      ));
+      if (!mounted || consent != true) return;
+    }
     setState(() { _recordingStarting = true; _recordingStatus = ''; });
     try {
       if (await TelemetryStore(store).count() >= TelemetryStore.maxSessions) {
-        if (mounted) setState(() => _recordingStatus = 'Archivio pieno: esporta e cancella una sessione.');
+        if (mounted) {
+          setState(() => _recordingStatus = 'Archivio pieno: esporta e cancella una sessione.');
+        }
         return;
       }
       if (!mounted || !_foreground) return;
@@ -210,7 +227,8 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
       }
       _detector.reset();
       setState(() {
-        _recording = TelemetrySession.start(_profile, mode);
+        _recording = TelemetrySession.start(_profile, mode == 'wearable' ? 'observation' : mode,
+            wearableStartMs: mode == 'wearable' ? DateTime.now().millisecondsSinceEpoch : null);
         _recordingStart = _clock.elapsed;
         _recordingStatus = '';
       });
@@ -224,7 +242,13 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
   void _finishRecording(String reason) {
     final session = _recording;
     if (session == null) return;
-    session.finish(_recordingMs, reason);
+    final elapsed = _recordingMs;
+    final anchor = session.wearableStartMs;
+    if (anchor != null &&
+        (DateTime.now().millisecondsSinceEpoch - anchor - elapsed).abs() > 2000) {
+      session.clearWearable();
+    }
+    session.finish(elapsed, reason);
     _recording = null;
     _recordingStart = null;
     _pendingRecording = session;
