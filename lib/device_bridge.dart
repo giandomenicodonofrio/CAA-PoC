@@ -2,6 +2,12 @@ import 'package:flutter/services.dart';
 
 class DeviceBridge {
   static const channel = MethodChannel('caa/device');
+  static Future<Map<String, dynamic>> bleStatus() async =>
+      await channel.invokeMapMethod<String, dynamic>('bleStatus') ?? {};
+  static Future<void> bleScan() => channel.invokeMethod<void>('bleScan');
+  static Future<void> bleStopScan() => channel.invokeMethod<void>('bleStopScan');
+  static Future<void> bleChoose(String id) => channel.invokeMethod<void>('bleChoose', id);
+  static Future<void> bleDisconnect() => channel.invokeMethod<void>('bleDisconnect');
   static Future<Map<String, dynamic>> sensoryStatus() async =>
       await channel.invokeMapMethod<String, dynamic>('sensoryStatus') ?? {};
   static Future<void> sensoryStart(Map<String, Object> config) =>

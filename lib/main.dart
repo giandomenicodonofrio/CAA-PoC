@@ -6,6 +6,7 @@ import 'package:flutter_tts/flutter_tts.dart';
 import 'package:permission_handler/permission_handler.dart';
 
 import 'device_bridge.dart';
+import 'ble_screen.dart';
 import 'profile.dart';
 import 'profile_editor.dart';
 import 'arasaac.dart';
@@ -192,11 +193,31 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
       actions: [
         TextButton(onPressed: () => Navigator.pop(context), child: const Text('Annulla')),
         TextButton(onPressed: () => Navigator.pop(context, 'baseline'), child: const Text('Calibrazione')),
-        TextButton(onPressed: () => Navigator.pop(context, 'wearable'), child: const Text('Osservazione + wearable')),
+        TextButton(onPressed: () => Navigator.pop(context, 'wearable'), child: const Text('Osservazione + Health Connect')),
+        TextButton(onPressed: () => Navigator.pop(context, 'ble'), child: const Text('Osservazione + BLE')),
         FilledButton(onPressed: () => Navigator.pop(context, 'observation'), child: const Text('Osservazione')),
       ],
     ));
     if (!mounted || mode == null || _recordingStarting) return;
+    if (mode == 'ble') {
+      final status = await DeviceBridge.bleStatus().catchError((Object _) => <String, dynamic>{});
+      if (!mounted) return;
+      if (status['ready'] != true) {
+        setState(() => _recordingStatus = 'Connetti prima un sensore in Strumenti → Sensore cardiaco BLE.');
+        return;
+      }
+      final consent = await showDialog<bool>(context: context, builder: (context) => AlertDialog(
+        title: const Text('Registrare HR e intervalli RR?'),
+        content: const Text('Conferma che il sensore appartiene alla persona osservata '
+            'e che la registrazione locale delle metriche cardiache è autorizzata. '
+            'I dati sono sensibili; non sono usati per adattare la comunicazione.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Annulla')),
+          FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('Registra')),
+        ],
+      ));
+      if (!mounted || consent != true) return;
+    }
     if (mode == 'wearable') {
       final consent = await showDialog<bool>(context: context, builder: (context) => AlertDialog(
         title: const Text('Abilitare dati cardiaci per questa sessione?'),
@@ -293,6 +314,13 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
               onSpeak: _speak, onProfile: _acceptProfile)
           : BackupScreen(profile: _profile, store: store, onProfile: _acceptProfile),
     ));
+  }
+
+  Future<void> _openBle() async {
+    await Navigator.of(context).push<void>(MaterialPageRoute(
+      builder: (_) => const BleScreen(),
+    ));
+    if (mounted) await _refreshService();
   }
 
   Future<void> _openComposer() async {
@@ -625,6 +653,8 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
             onSelected: (value) {
               if (value == 'record') {
                 _startRecording();
+              } else if (value == 'ble') {
+                _openBle();
               } else if (value == 'telemetry') {
                 _openTelemetry();
               } else {
@@ -633,6 +663,7 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
             },
             itemBuilder: (_) => [
               const PopupMenuItem(value: 'nfc', child: Text('Tessere NFC')),
+              const PopupMenuItem(value: 'ble', child: Text('Sensore cardiaco BLE')),
               PopupMenuItem(value: 'backup', enabled: !_monitoring, child: const Text('Backup profilo')),
               PopupMenuItem(value: 'record', enabled: _recording == null &&
                   !_recordingStarting && !_stopping,

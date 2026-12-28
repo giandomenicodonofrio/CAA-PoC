@@ -85,6 +85,24 @@ class SensoryService : Service(), SensorEventListener {
             }
         }
 
+        fun bleStatus(): Map<String, Any?> = active?.ble?.snapshot(active?.session != null) ?:
+            mapOf("state" to "service_off", "ready" to false, "devices" to emptyList<Any>())
+
+        fun bleScan() {
+            val service = active ?: error("Start sensory monitoring first")
+            check(service.session == null) { "Stop session before selecting another sensor" }
+            service.enableBle().scan()
+        }
+
+        fun bleChoose(id: String) {
+            val service = active ?: error("Service stopped")
+            check(service.session == null) { "Stop session before selecting another sensor" }
+            service.enableBle().choose(id)
+        }
+
+        fun bleStopScan() { active?.ble?.stopScan() }
+        fun bleDisconnect() { active?.ble?.disconnect() }
+
         fun beginSession(mode: String) {
             (active ?: error("Service not active")).begin(mode)
         }
@@ -103,6 +121,24 @@ class SensoryService : Service(), SensorEventListener {
     private lateinit var sensors: SensorManager
     private lateinit var engine: SensoryEngine
     private var session: SensorySession? = null
+    private var ble: BleHeartClient? = null
+
+    private fun enableBle(): BleHeartClient {
+        check(Build.VERSION.SDK_INT >= 31 && BleHeartClient.allowed(this)) {
+            "Bluetooth permissions required (Android 12+)"
+        }
+        val existing = ble
+        if (existing != null) return existing
+        startForeground(NOTIFICATION_ID, notification(),
+            ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE or
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
+        return BleHeartClient(this) { at, segment, packet, rmssd ->
+            val current = session
+            if (current != null && current.captureBle && at >= current.started) {
+                current.cardiac(at, segment, packet, rmssd)
+            }
+        }.also { ble = it }
+    }
     private var started = 0L
     private var lastCheckpoint = 0L
     private var running = false
@@ -225,13 +261,16 @@ class SensoryService : Service(), SensorEventListener {
 
     private fun begin(mode: String) {
         check(running && session == null) { "Session already active or service stopped" }
-        require(mode in listOf("baseline", "observation", "wearable"))
+        require(mode in listOf("baseline", "observation", "wearable", "ble"))
+        if (mode == "ble") check(ble?.isReady == true) { "Connect the heart sensor first" }
+        ble?.stopScan()
+        ble?.resetWindow()
         val dir = File(filesDir, "telemetry-v1")
         check((dir.listFiles()?.count { it.name.endsWith(".json") } ?: 0) < 20) { "Archive full" }
         val now = SystemClock.elapsedRealtime()
         engine.reset()
-        val candidate = SensorySession(if (mode == "wearable") "observation" else mode, engine, now,
-            if (mode == "wearable") System.currentTimeMillis() else null, dir)
+        val candidate = SensorySession(if (mode == "wearable" || mode == "ble") "observation" else mode, engine, now,
+            if (mode == "wearable") System.currentTimeMillis() else null, dir, mode == "ble")
         candidate.save(now, System.currentTimeMillis(), "interrupted_checkpoint")
         session = candidate
         lastCheckpoint = now
@@ -249,6 +288,7 @@ class SensoryService : Service(), SensorEventListener {
                 finish("permission_revoked"); return
             }
             if (audioFailed) { finish("microphone_error"); return }
+            ble?.checkPermission()
             // Never interpret TTS as environment. A lost completion callback
             // stops acquisition rather than accidentally including speech.
             if (speechActive && now >= speechDeadline) { finish("tts_timeout"); return }
@@ -299,6 +339,8 @@ class SensoryService : Service(), SensorEventListener {
 
     private fun release() {
         running = false
+        ble?.close()
+        ble = null
         handler.removeCallbacksAndMessages(null)
         if (::sensors.isInitialized) sensors.unregisterListener(this)
         val wasCapturing = capturing.getAndSet(false)

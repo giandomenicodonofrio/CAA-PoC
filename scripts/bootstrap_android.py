@@ -75,14 +75,20 @@ for attribute, resource in [
     if attribute not in text:
         text = text.replace("<application", f'<application {attribute}="{resource}"', 1)
 for permission in ("FOREGROUND_SERVICE", "FOREGROUND_SERVICE_MICROPHONE",
-                   "POST_NOTIFICATIONS", "WAKE_LOCK"):
+                   "POST_NOTIFICATIONS", "WAKE_LOCK", "FOREGROUND_SERVICE_CONNECTED_DEVICE",
+                   "BLUETOOTH_CONNECT"):
     name = f"android.permission.{permission}"
     if f'android:name="{name}"' not in text:
         text = text.replace("<application", f'<uses-permission android:name="{name}" />\n    <application', 1)
+if 'android:name="android.permission.BLUETOOTH_SCAN"' not in text:
+    text = text.replace("<application", '<uses-permission android:name="android.permission.BLUETOOTH_SCAN" android:usesPermissionFlags="neverForLocation" />\n    <application', 1)
+if 'android:name="android.hardware.bluetooth_le"' not in text:
+    text = text.replace("<application", '<uses-feature android:name="android.hardware.bluetooth_le" android:required="false" />\n    <application', 1)
+text = text.replace('android:foregroundServiceType="microphone"', 'android:foregroundServiceType="microphone|connectedDevice"')
 if ".SensoryService" not in text:
     text = text.replace("</application>", """
         <service android:name=".SensoryService" android:exported="false"
-            android:foregroundServiceType="microphone" android:stopWithTask="false" />
+            android:foregroundServiceType="microphone|connectedDevice" android:stopWithTask="false" />
     </application>""", 1)
 manifest.write_text(text, encoding="utf-8")
 xml_dir = android / "app/src/main/res/xml"
@@ -110,9 +116,11 @@ gradle.write_text(source, encoding="utf-8")
 activity = android / "app/src/main/kotlin/com/giandomenicodonofrio/aac_adaptive_poc/MainActivity.kt"
 activity.parent.mkdir(parents=True, exist_ok=True)
 for name in ("MainActivity.kt", "HealthBridge.kt", "PermissionsRationaleActivity.kt",
-             "SensoryEngine.kt", "SensorySession.kt", "SensoryService.kt"):
+             "SensoryEngine.kt", "SensorySession.kt", "SensoryService.kt",
+             "HeartRateMeasurement.kt", "BleHeartClient.kt"):
     shutil.copyfile(ROOT / "android_native" / name, activity.parent / name)
 test_dir = android / "app/src/test/kotlin/com/giandomenicodonofrio/aac_adaptive_poc"
 test_dir.mkdir(parents=True, exist_ok=True)
-shutil.copyfile(ROOT / "android_native/tests/SensoryEngineTest.kt", test_dir / "SensoryEngineTest.kt")
+for name in ("SensoryEngineTest.kt", "HeartRateMeasurementTest.kt"):
+    shutil.copyfile(ROOT / "android_native/tests" / name, test_dir / name)
 print("Android scaffold ready. Run flutter pub get, then flutter run.")

@@ -31,6 +31,17 @@ class MainActivity : FlutterFragmentActivity() {
             try {
                 when (call.method) {
                     "healthStatus", "healthPermission", "healthRead", "healthSettings" -> health.handle(call, result)
+                    "bleStatus" -> result.success(SensoryService.bleStatus())
+                    "bleScan", "bleChoose" -> {
+                        check(lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) {
+                            "Open the app before selecting a wearable"
+                        }
+                        if (call.method == "bleScan") SensoryService.bleScan()
+                        else SensoryService.bleChoose(call.arguments as String)
+                        result.success(null)
+                    }
+                    "bleStopScan" -> { SensoryService.bleStopScan(); result.success(null) }
+                    "bleDisconnect" -> { SensoryService.bleDisconnect(); result.success(null) }
                     "sensoryStatus" -> result.success(SensoryService.snapshot())
                     "sensoryStart" -> {
                         check(lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) {
@@ -124,6 +135,7 @@ class MainActivity : FlutterFragmentActivity() {
     }
 
     override fun onPause() {
+        SensoryService.bleStopScan()
         health.cancelRead()
         stopReader()
         super.onPause()

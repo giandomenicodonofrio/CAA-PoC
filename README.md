@@ -212,3 +212,36 @@ il servizio interrompe l'acquisizione se manca il completamento vocale per
 Il foreground service e il wake lock non garantiscono continuità assoluta
 sotto restrizioni OEM, arresto forzato, revoche o contesa del microfono.
 Consumo energetico, schermo bloccato e hardware richiedono test fisici.
+
+
+## Versione 0.10.0 — Real-time Biometrics BLE
+
+Il servizio sensoriale della V0.9 integra un client GATT Heart Rate Service
+(0x180D / 0x2A37) su Android 12+. Avvia monitoraggio, apri Strumenti →
+Sensore cardiaco BLE, autorizza Dispositivi nelle vicinanze e seleziona
+esplicitamente il sensore della persona osservata. Ricerca filtrata di 12 s,
+nessuna scansione continua in background. La connessione richiede il servizio
+sensori attivo. Disconnessione manuale, tre tentativi di riconnessione allo
+stesso dispositivo, timeout di connessione e di ricezione. Lo stop del servizio
+chiude anche GATT. Nessun MAC/nome viene salvato o esportato.
+
+La lettura live non salva i dati cardiaci; per conservarli scegliere
+Osservazione + BLE con conferma separata. Non si può cambiare dispositivo
+durante la sessione. I pacchetti sono checkpointati nel formato JSON esistente
+(ble_enabled, ble_packets); CSV schema 3 aggiunge colonne ble_bpm,
+ble_contact, ble_rr_ticks (intervalli interi separati da | in unità 1/1024 s),
+ble_segment, ble_rmssd_ms, ble_rmssd_count e ble_rmssd_span_ms. Le righe
+kind=ble sono distinte da kind=wearable (Health Connect). elapsed_ms è il
+timestamp monotono di ricezione, non il timestamp fisiologico; ordine dei
+campioni RR preservato, nessuna interpolazione.
+
+RMSSD esplorativa su RR ricevuti: finestra massima 60 s, almeno 45 s tra
+pacchetti e 30 RR, somma RR 40–65 s, intervalli 250–2500 ms, niente salto
+oltre 5 s né contatto dichiarato insufficiente; reset su disconnessione o
+inizio sessione. Questi sono gate tecnici non clinici; non garantiscono
+identificazione dei battiti normali o assenza di artefatti. HR non disponibile
+se manca un pacchetto recente, HR fuori dal filtro tecnico o contatto scarso.
+Nessuna influenza automatica sull'interfaccia CAA. Il replay e la pipeline
+Python esistenti non utilizzano ancora le colonne BLE; l'analisi sarà estesa
+con un protocollo dedicato. Compatibilità reale e consumo da verificare su
+hardware, secondo docs/qa-v0.10.md.

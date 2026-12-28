@@ -9,16 +9,32 @@ import kotlin.math.abs
 
 internal class SensorySession(
     val mode: String, val engine: SensoryEngine,
-    val started: Long, private var anchor: Long?, private val dir: File
+    val started: Long, private var anchor: Long?, private val dir: File,
+    val captureBle: Boolean = false
 ) {
     val id = UUID.randomUUID().toString().replace("-", "").take(16)
     private val rows = JSONArray()
+    private val blePackets = JSONArray()
+    private var lastBleMs = -1L
+
+    fun cardiac(at: Long, segment: Int, packet: HeartPacket, rmssd: Rmssd?) {
+        if (!captureBle || full || at < started) return
+        val ms = elapsed(at)
+        if (ms < lastBleMs) return
+        lastBleMs = ms
+        blePackets.put(JSONObject().put("ms", ms).put("segment", segment)
+            .put("bpm", packet.bpm).put("contact", packet.contact)
+            .put("rr_ticks", JSONArray(packet.rrTicks))
+            .put("rmssd_ms", rmssd?.value ?: JSONObject.NULL)
+            .put("rmssd_count", rmssd?.count ?: JSONObject.NULL)
+            .put("rmssd_span_ms", rmssd?.spanMs ?: JSONObject.NULL))
+    }
     private var lastSample = -1000L
     private var lastMs = 0L
     private var alertId = 0
     private var reviewed = true
     val canReview get() = alertId > 0 && !reviewed
-    val full get() = rows.length() >= 2999
+    val full get() = rows.length() >= 2999 || blePackets.length() >= 3000
 
     fun elapsed(now: Long) = (now - started).coerceIn(0L, 900000L)
     private fun row(ms: Long, kind: String, state: String = "", code: String = "",
@@ -64,7 +80,7 @@ internal class SensorySession(
     // Every checkpoint is a complete legacy-compatible session. A process kill
     // leaves a readable partial session with an explicit interruption marker.
     fun save(now: Long, wall: Long, reason: String) {
-        val ms = elapsed(now).coerceAtLeast(lastMs)
+        val ms = elapsed(now).coerceAtLeast(maxOf(lastMs, lastBleMs))
         if (anchor?.let { abs(wall - it - (now - started)) > 2000 } == true) anchor = null
         val copy = JSONArray(rows.toString()).put(row(ms, "end", code = reason))
         val data = JSONObject().put("schema", 1).put("id", id).put("mode", mode)
@@ -72,7 +88,7 @@ internal class SensorySession(
             .put("noise_threshold", engine.noiseThreshold).put("motion_threshold", engine.motionThreshold)
             .put("activation_s", engine.activationMs / 1000).put("recovery_s", engine.recoveryMs / 1000)
             .put("wearable_start_ms", anchor ?: JSONObject.NULL).put("wearable_points", JSONArray())
-            .put("rows", copy)
+            .put("rows", copy).put("ble_enabled", captureBle).put("ble_packets", blePackets)
         check(dir.exists() || dir.mkdirs()) { "Archive unavailable" }
         val atomic = AtomicFile(File(dir, "$id.json"))
         val stream = atomic.startWrite()

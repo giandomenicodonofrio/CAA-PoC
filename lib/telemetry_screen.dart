@@ -4,6 +4,7 @@ import 'device_bridge.dart';
 import 'telemetry.dart';
 import 'health_panel.dart';
 import 'shadow_screen.dart';
+import 'ble_packet.dart';
 
 class TelemetryScreen extends StatefulWidget {
   const TelemetryScreen({super.key, required this.store});
@@ -137,6 +138,30 @@ class _SessionDetailsState extends State<_SessionDetails> {
     )));
   }
 
+  Widget _bleSummary(List<BlePacket> packets) {
+    final valid = packets.where((p) => p.validHeartRate).toList();
+    final rmssd = packets.where((p) => p.rmssd != null).toList();
+    final rrCount = packets.fold<int>(0, (n, p) => n + p.rrTicks.length);
+    final segments = packets.map((p) => p.segment).toSet().length;
+    return Card(child: Padding(padding: const EdgeInsets.all(12), child: Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        const Text('Biometria BLE', style: TextStyle(fontWeight: FontWeight.bold)),
+        Text('Pacchetti: ${packets.length} · HR utilizzabili: ${valid.length}'),
+        Text('Intervalli RR ricevuti: $rrCount · Segmenti di connessione: $segments'),
+        Text('Finestre RMSSD valutabili: ${rmssd.length}'),
+        if (valid.isNotEmpty)
+          Text('HR osservata: ${valid.map((p) => p.bpm).reduce(min)}–'
+              '${valid.map((p) => p.bpm).reduce(max)} bpm'),
+        if (rmssd.isNotEmpty)
+          Text('Ultima stima RMSSD: ${rmssd.last.rmssd!.toStringAsFixed(1)} ms'),
+        if (packets.isEmpty) const Text('Nessun pacchetto registrato.'),
+        const Text('Timestamp di ricezione del telefono; RR in unità 1/1024 s nel CSV. '
+            'Non sono dati Health Connect e non sono interpolati. '
+            'Il sensore può non fornire qualità o intervalli RR.'),
+      ],
+    )));
+  }
+
   @override
   Widget build(BuildContext context) {
     final s = widget.session;
@@ -151,6 +176,7 @@ class _SessionDetailsState extends State<_SessionDetails> {
           const Text('Sessione parziale recuperata dall’ultimo checkpoint; fine non confermata.'),
         Text('Attivazione: ${s.activation} s · Recupero: ${s.recovery} s'),
         _metric(true), _metric(false),
+        if (s.bleEnabled) _bleSummary(s.blePackets),
         const Divider(),
         Text('Attivazioni: ${s.alertCount}'),
         Text('Confermate dall’osservatore: ${s.countReview(reviewCodes[0])}'),

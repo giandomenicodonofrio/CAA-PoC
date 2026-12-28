@@ -4,6 +4,7 @@ import 'dart:math';
 import 'dart:typed_data';
 import 'profile.dart';
 import 'wearable.dart';
+import 'ble_packet.dart';
 
 const telemetryModes = ['observation', 'baseline'];
 const observationCodes = ['observed_discomfort', 'observed_no_discomfort', 'uncertain'];
@@ -34,12 +35,15 @@ class TelemetrySession {
   TelemetrySession({required this.id, required this.mode,
     required this.noiseThreshold, required this.motionThreshold,
     required this.activation, required this.recovery, this.wearableStartMs,
-    this.signalVersion = 'legacy-flutter-v1'});
+    this.signalVersion = 'legacy-flutter-v1', this.bleEnabled = false});
   static const maxDurationMs = 15 * 60 * 1000;
   static const maxRows = 3000;
   final String id, mode, signalVersion;
   final double noiseThreshold, motionThreshold;
   final int activation, recovery;
+  final bool bleEnabled;
+  List<BlePacket> _blePackets = const [];
+  List<BlePacket> get blePackets => _blePackets;
   int? wearableStartMs;
   List<WearablePoint> wearablePoints = const [];
   bool get canImportWearable => wearableStartMs != null && durationMs > 0;
@@ -127,6 +131,8 @@ class TelemetrySession {
     'recovery_s': recovery, 'rows': _rows.map((r) => r.toJson()).toList(),
     'wearable_start_ms': wearableStartMs,
     'wearable_points': wearablePoints.map((p) => p.toJson()).toList(),
+    'ble_enabled': bleEnabled,
+    'ble_packets': _blePackets.map((p) => p.toJson()).toList(),
   };
   factory TelemetrySession.fromJson(Map<String, dynamic> j) {
     if (j['schema'] != 1) throw const FormatException('Schema');
@@ -140,7 +146,8 @@ class TelemetrySession {
         motionThreshold: (j['motion_threshold'] as num).toDouble(),
         activation: j['activation_s'] as int, recovery: j['recovery_s'] as int,
         wearableStartMs: j['wearable_start_ms'] as int?,
-        signalVersion: j['signal_version'] as String? ?? 'legacy-flutter-v1');
+        signalVersion: j['signal_version'] as String? ?? 'legacy-flutter-v1',
+        bleEnabled: j['ble_enabled'] as bool? ?? false);
     for (final item in j['rows'] as List) {
       final row = TelemetryRow.fromJson(Map<String, dynamic>.from(item as Map));
       if (!session._append(row)) throw const FormatException('Riga non valida');
@@ -151,23 +158,44 @@ class TelemetrySession {
     final points = (j['wearable_points'] as List? ?? []).map((p) =>
         WearablePoint.fromJson(Map<String, dynamic>.from(p as Map))).toList();
     if (points.isNotEmpty) session.replaceWearable(points);
+    final rawBle = j['ble_packets'] as List? ?? [];
+    if (rawBle.length > 3000 || (rawBle.isNotEmpty && !session.bleEnabled)) {
+      throw const FormatException('Pacchetti BLE non validi');
+    }
+    final ble = <BlePacket>[];
+    for (final item in rawBle) {
+      final packet = BlePacket.fromJson(Map<String, dynamic>.from(item as Map));
+      if (!packet.valid || packet.ms > session.durationMs ||
+          (ble.isNotEmpty && (packet.ms < ble.last.ms || packet.segment < ble.last.segment))) {
+        throw const FormatException('Pacchetto BLE non valido');
+      }
+      ble.add(packet);
+    }
+    session._blePackets = List.unmodifiable(ble);
     return session;
   }
   Uint8List csv() {
     final out = StringBuffer('schema,session_id,mode,elapsed_ms,kind,noise_pcm,movement_m_s2,'
         'detector_state,event_code,alert_id,tts_active,noise_threshold,movement_threshold,'
-        'activation_s,recovery_s,heart_rate_bpm,hrv_rmssd_ms,health_source,age_at_read_ms,signal_version\r\n');
+        'activation_s,recovery_s,heart_rate_bpm,hrv_rmssd_ms,health_source,age_at_read_ms,signal_version,'
+        'ble_bpm,ble_contact,ble_rr_ticks,ble_segment,ble_rmssd_ms,ble_rmssd_count,ble_rmssd_span_ms\r\n');
     for (final r in _rows) {
-      out.writeln([2, id, mode, r.ms, r.kind, r.noise?.toStringAsFixed(3) ?? '',
+      out.writeln([3, id, mode, r.ms, r.kind, r.noise?.toStringAsFixed(3) ?? '',
         r.motion?.toStringAsFixed(3) ?? '', r.state, r.code, r.alertId ?? '',
         r.tts ? 1 : 0, noiseThreshold, motionThreshold, activation, recovery,
-        '', '', '', '', signalVersion].join(','));
+        '', '', '', '', signalVersion, '', '', '', '', '', '', ''].join(','));
     }
     for (final p in wearablePoints) {
-      out.writeln([2, id, mode, p.elapsedMs, 'wearable', '', '', '', '', '', '',
+      out.writeln([3, id, mode, p.elapsedMs, 'wearable', '', '', '', '', '', '',
         noiseThreshold, motionThreshold, activation, recovery,
         p.metric == 'heart_rate_bpm' ? p.value : '',
-        p.metric == 'hrv_rmssd_ms' ? p.value : '', p.source, p.ageAtReadMs, signalVersion].join(','));
+        p.metric == 'hrv_rmssd_ms' ? p.value : '', p.source, p.ageAtReadMs, signalVersion, '', '', '', '', '', '', ''].join(','));
+    }
+    for (final p in _blePackets) {
+      out.writeln([3, id, mode, p.ms, 'ble', '', '', '', '', '', '',
+        noiseThreshold, motionThreshold, activation, recovery,
+        '', '', '', '', signalVersion, p.bpm, p.contact, p.rrTicks.join('|'), p.segment,
+        p.rmssd?.toStringAsFixed(3) ?? '', p.rmssdCount ?? '', p.rmssdSpanMs ?? ''].join(','));
     }
     return Uint8List.fromList(utf8.encode(out.toString()));
   }
