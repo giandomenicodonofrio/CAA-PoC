@@ -37,7 +37,18 @@ if 'android.intent.action.TTS_SERVICE' not in text:
     else:
         text = text.replace("</manifest>", "<queries>" + tts + "</queries>\n</manifest>")
 text = re.sub(r'android:label="[^"]+"', 'android:label="Comunicatore"', text, count=1)
+# Exclude experimental telemetry from standard Android cloud/device transfer backups.
+for attribute, resource in [
+    ("android:fullBackupContent", "@xml/caa_backup_rules"),
+    ("android:dataExtractionRules", "@xml/caa_data_extraction_rules"),
+]:
+    if attribute not in text:
+        text = text.replace("<application", f'<application {attribute}="{resource}"', 1)
 manifest.write_text(text, encoding="utf-8")
+xml_dir = android / "app/src/main/res/xml"
+xml_dir.mkdir(parents=True, exist_ok=True)
+for name in ("caa_backup_rules.xml", "caa_data_extraction_rules.xml"):
+    shutil.copyfile(ROOT / "android_native" / name, xml_dir / name)
 
 gradle = android / "app/build.gradle.kts"
 if not gradle.exists():

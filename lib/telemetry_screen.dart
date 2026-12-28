@@ -1,0 +1,215 @@
+import 'dart:math';
+import 'package:flutter/material.dart';
+import 'device_bridge.dart';
+import 'telemetry.dart';
+
+class TelemetryScreen extends StatefulWidget {
+  const TelemetryScreen({super.key, required this.store});
+  final TelemetryStore store;
+  @override
+  State<TelemetryScreen> createState() => _TelemetryScreenState();
+}
+
+class _TelemetryScreenState extends State<TelemetryScreen> {
+  List<TelemetrySession> _sessions = [];
+  String _status = 'Caricamento…';
+  bool _busy = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+  Future<void> _load() async {
+    setState(() => _busy = true);
+    try {
+      final sessions = await widget.store.list();
+      if (mounted) {
+        setState(() {
+          _sessions = sessions;
+          _status = sessions.isEmpty ? 'Nessuna sessione salvata' : '';
+        });
+      }
+    } catch (_) {
+      if (mounted) setState(() => _status = 'Archivio non leggibile. Puoi cancellarlo.');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+  Future<void> _delete(String? id) async {
+    final ok = await showDialog<bool>(context: context, builder: (context) => AlertDialog(
+      title: Text(id == null ? 'Cancellare tutte le sessioni?' : 'Cancellare questa sessione?'),
+      content: const Text('L’operazione è irreversibile. Le copie CSV già esportate non saranno cancellate.'),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Annulla')),
+        FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('Cancella')),
+      ],
+    ));
+    if (ok != true || !mounted) return;
+    setState(() => _busy = true);
+    try {
+      if (id == null) {
+        await widget.store.deleteAll();
+      } else {
+        await widget.store.delete(id);
+      }
+      if (mounted) await _load();
+    } catch (_) {
+      if (mounted) setState(() => _status = 'Cancellazione non riuscita');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => PopScope(canPop: !_busy, child: Scaffold(
+    appBar: AppBar(title: const Text('Telemetria sperimentale')),
+    body: ListView(padding: const EdgeInsets.all(16), children: [
+      const Text('Solo metriche numeriche, annotazioni e stato del rilevatore. '
+          'Non sono registrati audio, frasi, identificativi NFC o posizione.'),
+      const SizedBox(height: 8),
+      Text('${_sessions.length} / ${TelemetryStore.maxSessions} sessioni'),
+      if (_busy) const LinearProgressIndicator(),
+      Text(_status),
+      for (final s in _sessions)
+        ListTile(
+          title: Text(s.mode == 'baseline' ? 'Calibrazione tecnica' : 'Osservazione'),
+          subtitle: Text('${s.id} · ${(s.durationMs / 1000).round()} s · ${s.alertCount} attivazioni'),
+          onTap: _busy ? null : () => Navigator.of(context).push<void>(MaterialPageRoute(
+              builder: (_) => _SessionDetails(session: s))),
+          trailing: IconButton(tooltip: 'Cancella sessione',
+              onPressed: _busy ? null : () => _delete(s.id), icon: const Icon(Icons.delete_outline)),
+        ),
+      OutlinedButton(onPressed: _busy ? null : () => _delete(null),
+          child: const Text('Cancella tutte le sessioni')),
+      const Text('Le sessioni sono conservate localmente fino alla cancellazione. '
+          'Non includono un’identità, ma possono essere dati sensibili.'),
+    ]),
+  ));
+}
+
+class _SessionDetails extends StatefulWidget {
+  const _SessionDetails({required this.session});
+  final TelemetrySession session;
+  @override
+  State<_SessionDetails> createState() => _SessionDetailsState();
+}
+class _SessionDetailsState extends State<_SessionDetails> {
+  bool _busy = false;
+  String _status = '';
+  Future<void> _export() async {
+    setState(() => _busy = true);
+    try {
+      final saved = await DeviceBridge.exportCsv(widget.session.csv());
+      if (mounted) setState(() => _status = saved ? 'CSV esportato' : 'Esportazione annullata');
+    } catch (_) {
+      if (mounted) setState(() => _status = 'Esportazione non riuscita');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Widget _metric(bool noise) {
+    final s = widget.session;
+    final samples = s.samples.toList();
+    final count = s.validValues(noise).length;
+    final p50 = s.percentile(noise, .5), p95 = s.percentile(noise, .95);
+    final name = noise ? 'Rumore (PCM non calibrato)' : 'Movimento (m/s²)';
+    final threshold = noise ? s.noiseThreshold : s.motionThreshold;
+    return Card(child: Padding(padding: const EdgeInsets.all(12), child: Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Text(name, style: const TextStyle(fontWeight: FontWeight.bold)),
+        Text('Campioni validi: $count / ${samples.length} · Soglia: $threshold'),
+        Text(p50 == null || p95 == null
+            ? 'Almeno 30 campioni validi per le statistiche'
+            : 'Mediana: ${p50.toStringAsFixed(2)} · P95: ${p95.toStringAsFixed(2)}'),
+        if (samples.isNotEmpty)
+          SizedBox(height: 140, child: CustomPaint(painter: _Plot(s, noise))),
+        const Text('Asse orizzontale: tempo (s). Tratteggio: soglia. '
+            'I dati mancanti interrompono la linea.', style: TextStyle(fontSize: 11)),
+      ],
+    )));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final s = widget.session;
+    return PopScope(canPop: !_busy, child: Scaffold(
+      appBar: AppBar(title: const Text('Dettaglio sessione')),
+      body: ListView(padding: const EdgeInsets.all(16), children: [
+        Text(s.mode == 'baseline' ? 'Calibrazione tecnica' : 'Osservazione',
+            style: Theme.of(context).textTheme.headlineSmall),
+        Text('Durata: ${(s.durationMs / 1000).round()} s'),
+        Text('Attivazione: ${s.activation} s · Recupero: ${s.recovery} s'),
+        _metric(true), _metric(false),
+        const Divider(),
+        Text('Attivazioni: ${s.alertCount}'),
+        Text('Confermate dall’osservatore: ${s.countReview(reviewCodes[0])}'),
+        Text('Non confermate: ${s.countReview(reviewCodes[1])}'),
+        Text('Incerte: ${s.countReview(reviewCodes[2])} · Non valutate: ${s.unreviewed}'),
+        const Text('Valutazioni soggettive, non ground truth. Non consentono di stimare sensibilità o specificità clinica.'),
+        if (s.mode == 'baseline')
+          const Text('Mediana e P95 descrivono il segnale di questa sessione. '
+              'Non sono soglie cliniche e non modificano il profilo automaticamente.'),
+        const Divider(),
+        for (final r in s.rows.where((r) => r.kind == 'annotation' || r.kind == 'review'))
+          ListTile(title: Text(r.code), subtitle: Text('${(r.ms / 1000).toStringAsFixed(1)} s')),
+        FilledButton.icon(onPressed: _busy ? null : _export, icon: const Icon(Icons.download),
+            label: const Text('Esporta CSV')),
+        const Text('CSV non cifrato: salva solo in una destinazione fidata.'),
+        Text(_status),
+      ]),
+    ));
+  }
+}
+
+class _Plot extends CustomPainter {
+  _Plot(this.session, this.noise);
+  final TelemetrySession session;
+  final bool noise;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final threshold = noise ? session.noiseThreshold : session.motionThreshold;
+    final values = session.validValues(noise);
+    final top = max(1.0, max(threshold, values.fold<double>(0, max))) * 1.1;
+    final bottom = min(0.0, values.fold<double>(0, min));
+    final range = top - bottom;
+    final duration = max(1000, session.durationMs);
+    final axis = Paint()..color = const Color(0xff9ca3af)..strokeWidth = 1;
+    final line = Paint()..color = const Color(0xff245e91)..strokeWidth = 2
+        ..style = PaintingStyle.stroke;
+    final h = max(1.0, size.height - 20);
+    final w = max(1.0, size.width);
+    double y(double value) => h * (1 - (value - bottom) / range);
+    canvas.drawLine(Offset(0, h), Offset(w, h), axis);
+    for (double x = 0; x < w; x += 10) {
+      canvas.drawLine(Offset(x, y(threshold)), Offset(min(x + 5, w), y(threshold)), axis);
+    }
+    Offset? previous;
+    int? previousMs;
+    for (final r in session.samples) {
+      final v = noise ? r.noise : r.motion;
+      if (v == null) {
+        previous = null;
+        previousMs = null;
+        continue;
+      }
+      final point = Offset(w * r.ms / duration, y(v));
+      if (previous != null && previousMs != null && r.ms - previousMs <= 1500) {
+        canvas.drawLine(previous, point, line);
+      } else {
+        canvas.drawCircle(point, 2, Paint()..color = line.color);
+      }
+      previous = point;
+      previousMs = r.ms;
+    }
+    final label = TextPainter(text: TextSpan(text: '0 s   ·   ${(duration / 1000).round()} s',
+        style: const TextStyle(fontSize: 11, color: Color(0xff475569))),
+        textDirection: TextDirection.ltr)..layout(maxWidth: w);
+    label.paint(canvas, Offset(0, h + 2));
+  }
+  @override
+  bool shouldRepaint(covariant _Plot oldDelegate) =>
+      oldDelegate.session != session || oldDelegate.noise != noise;
+}

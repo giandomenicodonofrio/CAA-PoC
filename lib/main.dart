@@ -14,6 +14,8 @@ import 'arasaac.dart';
 import 'nfc_screen.dart';
 import 'backup_screen.dart';
 import 'composer_screen.dart';
+import 'telemetry.dart';
+import 'telemetry_screen.dart';
 
 void main() => runApp(const AdaptiveApp());
 
@@ -80,6 +82,10 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
   Profile _profile = const Profile();
   ProfileStore? _store;
   String _profileStatus = 'Caricamento profilo…';
+  TelemetrySession? _recording, _pendingRecording;
+  Duration? _recordingStart;
+  bool _recordingStarting = false, _recordingSaving = false;
+  String _recordingStatus = '';
   final _clock = Stopwatch()..start();
   StreamSubscription<NoiseReading>? _noiseSub;
   StreamSubscription<UserAccelerometerEvent>? _motionSub;
@@ -168,6 +174,133 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
       _applyProfile(profile);
       _profileStatus = '';
     });
+  }
+
+  int get _recordingMs => _recordingStart == null
+      ? 0 : (_clock.elapsed - _recordingStart!).inMilliseconds;
+
+  Future<void> _startRecording() async {
+    final store = _store;
+    if (store == null || _recording != null || _pendingRecording != null ||
+        _recordingStarting || _recordingSaving) return;
+    final mode = await showDialog<String>(context: context, builder: (context) => AlertDialog(
+      title: const Text('Nuova sessione di telemetria'),
+      content: const Text('Avvia solo con consenso appropriato. Registra metriche numeriche locali, '
+          'non audio o contenuti delle frasi. Durata massima 15 minuti. '
+          'Calibrazione: osservazione a riposo del dispositivo in condizioni ordinarie, '
+          'senza provocare disagio. Nessuna valutazione clinica.'),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(context), child: const Text('Annulla')),
+        TextButton(onPressed: () => Navigator.pop(context, 'baseline'), child: const Text('Calibrazione')),
+        FilledButton(onPressed: () => Navigator.pop(context, 'observation'), child: const Text('Osservazione')),
+      ],
+    ));
+    if (!mounted || mode == null) return;
+    setState(() { _recordingStarting = true; _recordingStatus = ''; });
+    try {
+      if (await TelemetryStore(store).count() >= TelemetryStore.maxSessions) {
+        if (mounted) setState(() => _recordingStatus = 'Archivio pieno: esporta e cancella una sessione.');
+        return;
+      }
+      if (!mounted || !_foreground) return;
+      if (!_monitoring) await _startMonitoring();
+      if (!mounted || !_monitoring || !_foreground) {
+        if (mounted) setState(() => _recordingStatus = 'Sensori non avviati. Riprova.');
+        return;
+      }
+      _detector.reset();
+      setState(() {
+        _recording = TelemetrySession.start(_profile, mode);
+        _recordingStart = _clock.elapsed;
+        _recordingStatus = '';
+      });
+    } catch (_) {
+      if (mounted) setState(() => _recordingStatus = 'Avvio sessione non riuscito.');
+    } finally {
+      if (mounted) setState(() => _recordingStarting = false);
+    }
+  }
+
+  void _finishRecording(String reason) {
+    final session = _recording;
+    if (session == null) return;
+    session.finish(_recordingMs, reason);
+    _recording = null;
+    _recordingStart = null;
+    _pendingRecording = session;
+    unawaited(_saveRecording());
+  }
+
+  Future<void> _saveRecording() async {
+    final session = _pendingRecording;
+    final store = _store;
+    if (session == null || store == null || _recordingSaving) return;
+    _recordingSaving = true;
+    try {
+      await TelemetryStore(store).save(session);
+      _pendingRecording = null;
+      _recordingStatus = 'Sessione salvata';
+    } catch (_) {
+      _recordingStatus = 'Salvataggio non riuscito. Riprova prima di chiudere l’app.';
+    } finally {
+      _recordingSaving = false;
+      if (mounted) setState(() {});
+    }
+  }
+
+  Future<void> _openTelemetry() async {
+    final store = _store;
+    if (store == null || _recordingSaving || _recordingStarting) return;
+    if (_recording != null) {
+      _stopMonitoring();
+      return;
+    }
+    _stopMonitoring();
+    await Navigator.of(context).push<void>(MaterialPageRoute(
+      builder: (_) => TelemetryScreen(store: TelemetryStore(store)),
+    ));
+  }
+
+  Widget _recordingBar() {
+    final s = _recording;
+    if (s == null) {
+      return Row(children: [
+        Expanded(child: Text(_recordingSaving ? 'Salvataggio sessione…' : _recordingStatus,
+            style: const TextStyle(fontSize: 12))),
+        if (_pendingRecording != null && !_recordingSaving)
+          TextButton(onPressed: _saveRecording, child: const Text('Riprova')),
+      ]);
+    }
+    return Row(children: [
+      const Icon(Icons.fiber_manual_record, color: Colors.red, size: 16),
+      const SizedBox(width: 4),
+      Expanded(child: Text('Sessione · ${(_recordingMs / 1000).floor()} s',
+          style: const TextStyle(fontSize: 12))),
+      PopupMenuButton<String>(
+        tooltip: 'Annota osservazione',
+        icon: const Icon(Icons.edit_note),
+        onSelected: (value) => setState(() {
+          if (observationCodes.contains(value)) {
+            s.annotate(_recordingMs, value);
+          } else {
+            s.review(_recordingMs, value == 'review_uncertain' ? 'uncertain' : value);
+          }
+        }),
+        itemBuilder: (_) => [
+          const PopupMenuItem(value: 'observed_discomfort', child: Text('Osservato disagio')),
+          const PopupMenuItem(value: 'observed_no_discomfort', child: Text('Nessun disagio osservato')),
+          const PopupMenuItem(value: 'uncertain', child: Text('Osservazione incerta')),
+          if (s.canReview) ...[
+            const PopupMenuDivider(),
+            const PopupMenuItem(value: 'confirmed_by_observer', child: Text('Ultima attivazione: confermata')),
+            const PopupMenuItem(value: 'not_confirmed_by_observer', child: Text('Ultima attivazione: non confermata')),
+            const PopupMenuItem(value: 'review_uncertain', child: Text('Ultima attivazione: incerta')),
+          ],
+        ],
+      ),
+      IconButton(tooltip: 'Termina sessione', onPressed: _stopMonitoring,
+          icon: const Icon(Icons.stop_circle_outlined)),
+    ]);
   }
 
   Future<void> _openTools(bool nfc) async {
@@ -301,14 +434,28 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
       if (!mounted || !_monitoring) return;
       final previous = _detector.state;
       _detector.tick(_clock.elapsed);
-      if (_detector.state != previous && _autoCompact && !_help) {
+      if (_detector.state != previous && _autoCompact && !_help &&
+          _recording?.mode != 'baseline') {
         _compact = _detector.state == SensoryState.alert;
       }
-      if (_diagnostics || previous != _detector.state) setState(() {});
+      final session = _recording;
+      if (session != null) {
+        final ms = _recordingMs;
+        if (ms >= TelemetrySession.maxDurationMs || session.full) {
+          _finishRecording('limit');
+          _stopMonitoring();
+          return;
+        }
+        if (_detector.state != previous) session.transition(ms, _detector.state.name);
+        session.sample(ms, _detector.noise, _detector.movement,
+            _detector.state.name, tts: _speaking);
+      }
+      if (_diagnostics || previous != _detector.state || session != null) setState(() {});
     });
   }
 
   void _stopMonitoring({bool notify = true}) {
+    _finishRecording('monitoring_stopped');
     ++_generation;
     _timer?.cancel();
     final noise = _noiseSub;
@@ -433,10 +580,23 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
           PopupMenuButton<String>(
             tooltip: 'Strumenti',
             enabled: _store != null,
-            onSelected: (value) => _openTools(value == 'nfc'),
-            itemBuilder: (_) => const [
-              PopupMenuItem(value: 'nfc', child: Text('Tessere NFC')),
-              PopupMenuItem(value: 'backup', child: Text('Backup profilo')),
+            onSelected: (value) {
+              if (value == 'record') {
+                _startRecording();
+              } else if (value == 'telemetry') {
+                _openTelemetry();
+              } else {
+                _openTools(value == 'nfc');
+              }
+            },
+            itemBuilder: (_) => [
+              const PopupMenuItem(value: 'nfc', child: Text('Tessere NFC')),
+              const PopupMenuItem(value: 'backup', child: Text('Backup profilo')),
+              PopupMenuItem(value: 'record', enabled: _recording == null &&
+                  _pendingRecording == null && !_recordingStarting && !_recordingSaving,
+                  child: const Text('Avvia sessione sensoriale')),
+              PopupMenuItem(value: 'telemetry', enabled: _recording == null &&
+                  !_recordingStarting && !_recordingSaving, child: const Text('Telemetria e CSV')),
             ],
           ),
           IconButton(
@@ -457,6 +617,8 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
+              if (_recording != null || _recordingSaving || _recordingStatus.isNotEmpty)
+                _recordingBar(),
               if (_diagnostics)
                 Text('PCM: ${_detector.noise?.toStringAsFixed(1) ?? "—"} '
                     '| Movimento: ${_detector.movement?.toStringAsFixed(1) ?? "—"} m/s²\n'

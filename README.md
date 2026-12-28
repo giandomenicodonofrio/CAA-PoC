@@ -102,3 +102,18 @@ Provare associazione di due tag, tag sconosciuto, ripetizioni, stop e background
 - La bozza resta solo in memoria durante la schermata; uscendo si perde. Il monitoraggio viene fermato entrando nel compositore e va riattivato manualmente. Verificare su telefono la leggibilità con testo grande, la selezione delle categorie, i preferiti, l'ordine delle parole, le risposte rapide e la sintesi offline.
 
 Corretto anche un errore di sintassi del modello Profile introdotto nella V0.3, oltre alle segnalazioni di analisi statica. I test NFC e backup restano nella pipeline.
+
+
+## Versione 0.5.0 — Telemetria sensoriale sperimentale
+
+Strumenti → **Avvia sessione sensoriale**. Seleziona Osservazione o Calibrazione tecnica. La registrazione è esplicita, separata dal semplice monitoraggio; non parte all'avvio. Il comunicatore rimane accessibile. La calibrazione non attiva la semplificazione automatica durante la sessione. Effettuare prove tecniche con adulti, in condizioni ordinarie, senza indurre disagio. Per eventuali studi con minori occorrono consenso appropriato, protocollo e supervisione professionale.
+
+- Un campione nominale al secondo: ultimo valore fresco di rumore PCM non calibrato e magnitudine dell'accelerazione lineare del telefono, non media/RMS del secondo. Timestamp monotono relativo alla sessione. Valori mancanti restano nulli; il rumore durante TTS è escluso. Le transizioni vengono registrate al tick del rilevatore (200 ms).
+- Dalla barra di sessione: annotazione manuale del disagio osservato, assenza osservata o incertezza; valutazione una sola volta dell'ultima attivazione (confermata/non confermata/incerta). Non sono verità cliniche e non costituiscono da sole una stima di sensibilità, specificità o falsi positivi.
+- Stop manuale, uscita verso altre schermate operative, stop monitoraggio o background terminano la sessione. Limite 15 minuti o 3000 righe; massimo 20 sessioni salvate, senza sovrascrittura automatica. Buffer in memoria durante la sessione, salvataggio a fine sessione (una chiusura forzata può perdere la sessione non salvata).
+- Strumenti → **Telemetria e CSV**: elenco, grafici separati per i due segnali, conteggi, validità, mediana/P95 con almeno 30 campioni validi per canale, esportazione tramite selettore Android e cancellazione singola/totale. Nessuna soglia viene applicata automaticamente.
+- CSV schema 1: ID casuale, modalità, tempo relativo in ms, tipo di riga (sample/transition/annotation/review/end), metriche, stato, codice evento, ID attivazione, flag TTS, soglie e durate del rilevatore. Celle vuote = dato mancante/non applicabile. Nessun audio, frase comunicata, UID NFC, nome, posizione o timestamp assoluto nel dataset. Le annotazioni possono comunque costituire dati sensibili.
+- Archivio privato dell'app, nessuna sincronizzazione implementata; controllare eventuali impostazioni di backup Android. Non incluso nel backup del vocabolario. CSV non cifrato, esportare solo su destinazioni fidate. Le copie esportate non sono cancellate dalla funzione locale.
+- Verificare su telefono: sessione senza microfono, stop e background, valori mancanti, TTS, annotazioni, conferme duplicate, grafici, export CSV, cancellazione e limite archivio. I test unitari non verificano il comportamento hardware.
+
+La calibrazione descrive una baseline tecnica del dispositivo; non dimostra che il segnale rilevi stress, emozioni o sovraccarico. Le future analisi devono separare osservazioni indipendenti, sessioni e partecipanti e considerare i dati mancanti.

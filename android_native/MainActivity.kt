@@ -52,19 +52,20 @@ class MainActivity : FlutterActivity() {
                         }
                     }
                     "stopNfc" -> { stopReader(); result.success(null) }
-                    "exportFile", "importFile" -> {
+                    "exportFile", "exportCsv", "importFile" -> {
                         if (pending != null) {
                             result.error("BUSY", "File operation already in progress", null)
                         } else {
-                            val exporting = call.method == "exportFile"
+                            val exporting = call.method != "importFile"
+                            val csv = call.method == "exportCsv"
                             val bytes = if (exporting) call.arguments as? ByteArray else null
                             if (exporting && (bytes == null || bytes.size > limit)) {
                                 result.error("FILE", "Invalid backup", null)
                             } else {
                                 val intent = Intent(if (exporting) Intent.ACTION_CREATE_DOCUMENT else Intent.ACTION_OPEN_DOCUMENT)
                                 intent.addCategory(Intent.CATEGORY_OPENABLE)
-                                intent.type = if (exporting) "application/json" else "*/*"
-                                if (exporting) intent.putExtra(Intent.EXTRA_TITLE, "caa-profile.json")
+                                intent.type = if (csv) "text/csv" else if (exporting) "application/json" else "*/*"
+                                if (exporting) intent.putExtra(Intent.EXTRA_TITLE, if (csv) "caa-telemetry.csv" else "caa-profile.json")
                                 pending = result
                                 exportBytes = bytes
                                 try {
