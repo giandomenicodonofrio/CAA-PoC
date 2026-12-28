@@ -11,6 +11,8 @@ import 'sensory_controller.dart';
 import 'profile.dart';
 import 'profile_editor.dart';
 import 'arasaac.dart';
+import 'nfc_screen.dart';
+import 'backup_screen.dart';
 
 void main() => runApp(const AdaptiveApp());
 
@@ -130,8 +132,10 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
         _profileStatus = status;
       });
     } catch (_) {
-      if (mounted) setState(() => _profileStatus =
-          'Archivio locale non disponibile. Vocabolario base attivo.');
+      if (mounted) {
+        setState(() => _profileStatus =
+            'Archivio locale non disponibile. Vocabolario base attivo.');
+      }
     }
   }
 
@@ -155,6 +159,26 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
       _applyProfile(profile);
       _profileStatus = '';
     });
+  }
+
+  void _acceptProfile(Profile profile) {
+    if (!mounted) return;
+    setState(() {
+      _applyProfile(profile);
+      _profileStatus = '';
+    });
+  }
+
+  Future<void> _openTools(bool nfc) async {
+    final store = _store;
+    if (store == null) return;
+    _stopMonitoring();
+    await Navigator.of(context).push<void>(MaterialPageRoute(
+      builder: (_) => nfc
+          ? NfcScreen(profile: _profile, store: store,
+              onSpeak: _speak, onProfile: _acceptProfile)
+          : BackupScreen(profile: _profile, store: store, onProfile: _acceptProfile),
+    ));
   }
 
   Future<void> _initVoice() async {
@@ -398,6 +422,15 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
       appBar: AppBar(
         title: const Text('Comunicatore'),
         actions: [
+          PopupMenuButton<String>(
+            tooltip: 'Strumenti',
+            enabled: _store != null,
+            onSelected: (value) => _openTools(value == 'nfc'),
+            itemBuilder: (_) => const [
+              PopupMenuItem(value: 'nfc', child: Text('Tessere NFC')),
+              PopupMenuItem(value: 'backup', child: Text('Backup profilo')),
+            ],
+          ),
           IconButton(
             tooltip: 'Profilo e vocabolario',
             onPressed: _store == null ? null : _editProfile,

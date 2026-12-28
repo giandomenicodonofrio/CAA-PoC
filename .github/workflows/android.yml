@@ -23,6 +23,19 @@ jobs:
       - run: flutter pub get
       - run: flutter analyze
       - run: flutter test
+      - name: Restore persistent development signing key (if configured)
+        env:
+          CAA_DEBUG_KEYSTORE_B64: ${{ secrets.CAA_DEBUG_KEYSTORE_B64 }}
+        run: |
+          if [ -n "$CAA_DEBUG_KEYSTORE_B64" ]; then
+            umask 077
+            mkdir -p "$HOME/.android"
+            printf '%s' "$CAA_DEBUG_KEYSTORE_B64" | base64 --decode > "$HOME/.android/debug.keystore"
+            keytool -list -keystore "$HOME/.android/debug.keystore" -storepass android -alias androiddebugkey >/dev/null
+            echo "Persistent development signing configured"
+          else
+            echo "::warning::No persistent key configured; debug APK may require reinstall"
+          fi
       - run: flutter build apk --debug
       - uses: actions/upload-artifact@v4
         with:

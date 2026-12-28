@@ -24,6 +24,8 @@ if not android.exists():
 
 manifest = android / "app/src/main/AndroidManifest.xml"
 text = manifest.read_text(encoding="utf-8")
+if 'android.permission.NFC' not in text:
+    text = text.replace("<application", '<uses-permission android:name="android.permission.NFC" />\n    <uses-feature android:name="android.hardware.nfc" android:required="false" />\n    <application', 1)
 if 'android.permission.INTERNET' not in text:
     text = text.replace("<application", '<uses-permission android:name="android.permission.INTERNET" />\n    <application', 1)
 if 'android.permission.RECORD_AUDIO' not in text:
@@ -44,4 +46,7 @@ source = gradle.read_text(encoding="utf-8")
 source = re.sub(r'minSdk\s*=\s*flutter\.minSdkVersion', 'minSdk = 24', source)
 source = re.sub(r'minSdkVersion\s+flutter\.minSdkVersion', 'minSdkVersion 24', source)
 gradle.write_text(source, encoding="utf-8")
+activity = android / "app/src/main/kotlin/com/giandomenicodonofrio/aac_adaptive_poc/MainActivity.kt"
+activity.parent.mkdir(parents=True, exist_ok=True)
+shutil.copyfile(ROOT / "android_native/MainActivity.kt", activity)
 print("Android scaffold ready. Run flutter pub get, then flutter run.")

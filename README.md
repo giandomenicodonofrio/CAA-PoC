@@ -68,3 +68,25 @@ Riferimenti tecnici: [noise_meter 5.0.2](https://pub.dev/packages/noise_meter/ve
 5. Le soglie sono solo parametri di rilevamento dei segnali del dispositivo. Non calibrarle inducendo disagio in un bambino.
 
 Nota: gli APK debug generati da runner diversi possono avere firme differenti. Se Android rifiuta l'aggiornamento, non disinstallare senza considerare la perdita dei dati locali; una firma stabile e il backup del profilo sono lavori successivi.
+
+
+## Versione 0.3.0 — NFC, backup e firma di sviluppo
+
+### NFC
+Aprire il menu Strumenti → Tessere NFC. Selezionare una parola, leggere una tessera e confermare. Per comunicare, premere Attiva comunicazione NFC e mantenere la schermata aperta, telefono sbloccato. Le tessere note attivano la frase, quelle sconosciute non parlano; ripetizioni dello stesso UID entro tre secondi vengono ignorate. Il lettore si ferma uscendo dalla schermata o in background. NFC è opzionale: la griglia funziona su dispositivi senza chip. Le associazioni usano UID locali, non sono autenticazione; usare tag con UID stabile (es. NTAG213/215/216), non carte bancarie o identificative. Nessuna scrittura sui tag. Le associazioni a parole eliminate vengono rimosse al salvataggio.
+
+### Backup
+Strumenti → Backup profilo: esporta/importa un file JSON con parole, soglie, associazioni NFC e immagini disponibili (limite 16 MiB). Usa il selettore file Android, anche per memorie esterne compatibili. Il ripristino sostituisce il profilo dopo validazione; immagini mancanti usano il fallback. File non cifrato: conserva copie private e importa solo file fidati. Non include registrazioni audio o telemetria. Per gli asset ARASAAC valgono le condizioni CC BY-NC-SA 4.0 e attribuzione già indicate.
+
+### Firma persistente (solo sviluppo)
+La pipeline supporta il secret repository **CAA_DEBUG_KEYSTORE_B64**. Non inserire la chiave nel codice, nei log o in chat. Per una chiave debug standard già disponibile sul PC, in PowerShell:
+
+```powershell
+$key = "$env:USERPROFILE\.android\debug.keystore"
+[Convert]::ToBase64String([IO.File]::ReadAllBytes($key)) | gh secret set CAA_DEBUG_KEYSTORE_B64 --repo giandomenicodonofrio/CAA-PoC
+```
+
+Serve GitHub CLI autenticata. In alternativa creare manualmente il secret nella pagina Settings → Secrets and variables → Actions. La chiave deve avere alias androiddebugkey e password standard android, esclusivamente per build di test. Non utilizzare chiavi di produzione. Se non esiste, crearla con keytool o far generare la chiave debug da Android Studio. La firma stabile è attiva solo quando il secret è configurato. Una chiave diversa dall'APK già installato richiede migrazione: esportare il profilo prima di disinstallare. Non perdere la chiave. Non usare la firma debug per pubblicazione commerciale.
+
+### Verifica V0.3
+Provare associazione di due tag, tag sconosciuto, ripetizioni, stop e background, disattivazione NFC, modifica della frase associata, esportazione/importazione (anche in modalità aereo), file corrotto, migrazione dal profilo v0.2. NFC e SAF sono implementati via canale Android nativo; i test automatici coprono modello e backup, non hardware.

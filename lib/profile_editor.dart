@@ -34,7 +34,9 @@ class _ProfileEditorState extends State<ProfileEditor> {
   Future<void> _save() async {
     setState(() => _saving = true);
     final p = Profile(words: List.unmodifiable(_words), noise: _noise,
-        motion: _motion, activation: _activation, recovery: _recovery);
+        motion: _motion, activation: _activation, recovery: _recovery,
+        tags: Map.fromEntries(widget.profile.tags.entries.where(
+            (e) => _words.any((w) => w.id == e.value))));
     try {
       await widget.store.save(p);
       if (mounted) Navigator.pop(context, p);
@@ -136,7 +138,9 @@ class _WordEditorState extends State<_WordEditor> {
         _status = result.isEmpty ? 'Nessun risultato' : 'Seleziona il simbolo corretto';
       });
     } catch (_) {
-      if (mounted) setState(() => _status = 'Ricerca non riuscita. Verifica la connessione.');
+      if (mounted) {
+        setState(() => _status = 'Ricerca non riuscita. Verifica la connessione.');
+      }
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -150,7 +154,9 @@ class _WordEditorState extends State<_WordEditor> {
         _selected = pic.id; _status = 'Pittogramma salvato sul dispositivo';
       });
     } catch (_) {
-      if (mounted) setState(() => _status = 'Download non riuscito. Simbolo precedente mantenuto.');
+      if (mounted) {
+        setState(() => _status = 'Download non riuscito. Simbolo precedente mantenuto.');
+      }
     } finally {
       if (mounted) setState(() => _busy = false);
     }
