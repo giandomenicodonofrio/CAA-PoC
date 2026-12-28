@@ -24,14 +24,14 @@ class RobustChannel {
 }
 
 class ShadowBaseline {
-  const ShadowBaseline(this.sessionId, this.noise, this.motion);
-  final String sessionId;
+  const ShadowBaseline(this.sessionId, this.noise, this.motion, this.signalVersion);
+  final String sessionId, signalVersion;
   final RobustChannel? noise, motion;
   factory ShadowBaseline.fromSession(TelemetrySession session) {
     if (session.mode != 'baseline') throw ArgumentError('Serve una sessione di calibrazione');
     return ShadowBaseline(session.id,
         RobustChannel.fit(session.validValues(true), 2),
-        RobustChannel.fit(session.validValues(false), .2));
+        RobustChannel.fit(session.validValues(false), .2), session.signalVersion);
   }
 }
 
@@ -46,7 +46,8 @@ class ShadowPoint {
 /// Causal replay. Only samples in the preceding 10 seconds are used.
 /// A fused score is available only if both channels have enough coverage.
 List<ShadowPoint> replayShadow(TelemetrySession session, ShadowBaseline baseline) {
-  if (session.id == baseline.sessionId || session.mode != 'observation') {
+  if (session.id == baseline.sessionId || session.mode != 'observation' ||
+      session.signalVersion != baseline.signalVersion) {
     throw ArgumentError('Sessione di osservazione separata necessaria');
   }
   final samples = session.samples.toList()..sort((a, b) => a.ms.compareTo(b.ms));

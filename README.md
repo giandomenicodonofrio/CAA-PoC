@@ -180,3 +180,35 @@ consente un solo nuovo tentativo esterno a Flutter. Gli errori di compilazione
 senza 429 falliscono subito. La cache non elimina il rate limit del provider:
 se persiste, ripetere manualmente la build dopo la cessazione del blocco.
 Non sono aggiunti mirror o modifiche alle versioni Kotlin/Gradle.
+
+
+## Versione 0.9.0 — Background Sensory Service
+
+Da Impostazioni → Monitoraggio rumore e movimento, confermare esplicitamente
+l'acquisizione in background e concedere microfono e notifiche. Il servizio
+Android usa AudioRecord e TYPE_LINEAR_ACCELERATION, un wake lock a durata
+limitata, notifica con Stop e START_NOT_STICKY. La UI si riconnette al rientro.
+Nessun avvio automatico dopo reboot o arresto forzato. Il servizio termina
+dopo 60 minuti, dopo 15 minuti di sessione registrata, o su stop/errore/permesso
+revocato. Per mantenere sempre disponibile il comando Stop, il monitoraggio
+richiede notifiche abilitate e microfono autorizzato; non è disponibile una
+modalità solo movimento in questa versione.
+
+I campioni numerici, non audio, vengono salvati in telemetry-v1 con checkpoint
+atomici ogni 5 secondi. Un'interruzione improvvisa lascia l'ultimo checkpoint
+completo, marcato interrupted_checkpoint. Export, wearable retrospettivo e
+replay rimangono disponibili. Non modificare profilo o ripristinare backup
+mentre il servizio è attivo. Il compositore continua a funzionare.
+
+La nuova misura sonora è 20 log10 della media del valore assoluto PCM16 su
+buffer a 16 kHz, non SPL calibrato. Le sessioni native hanno signal_version
+native-pcm-v1; sessioni precedenti legacy-flutter-v1. Non confrontare baseline
+di versioni diverse: effettuare una nuova calibrazione. La pipeline Python
+rifiuta dataset misti. Il vecchio valore di soglia è mantenuto come parametro
+sperimentale, non validato sulla nuova catena. TTS sopprime il canale rumore;
+il servizio interrompe l'acquisizione se manca il completamento vocale per
+120 secondi. Nessun rilevamento clinico o allarme in background.
+
+Il foreground service e il wake lock non garantiscono continuità assoluta
+sotto restrizioni OEM, arresto forzato, revoche o contesa del microfono.
+Consumo energetico, schermo bloccato e hardware richiedono test fisici.

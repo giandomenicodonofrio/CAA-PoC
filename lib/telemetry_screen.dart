@@ -79,7 +79,7 @@ class _TelemetryScreenState extends State<TelemetryScreen> {
           subtitle: Text('${s.id} · ${(s.durationMs / 1000).round()} s · ${s.alertCount} attivazioni'),
           onTap: _busy ? null : () => Navigator.of(context).push<void>(MaterialPageRoute(
               builder: (_) => _SessionDetails(session: s, store: widget.store,
-                  baselines: _sessions.where((b) => b.mode == 'baseline').toList()))),
+                  baselines: _sessions.where((b) => b.mode == 'baseline' && b.signalVersion == s.signalVersion).toList()))),
           trailing: IconButton(tooltip: 'Cancella sessione',
               onPressed: _busy ? null : () => _delete(s.id), icon: const Icon(Icons.delete_outline)),
         ),
@@ -146,6 +146,9 @@ class _SessionDetailsState extends State<_SessionDetails> {
         Text(s.mode == 'baseline' ? 'Calibrazione tecnica' : 'Osservazione',
             style: Theme.of(context).textTheme.headlineSmall),
         Text('Durata: ${(s.durationMs / 1000).round()} s'),
+        Text('Motore: ${s.signalVersion}'),
+        if (s.rows.isNotEmpty && s.rows.last.code == 'interrupted_checkpoint')
+          const Text('Sessione parziale recuperata dall’ultimo checkpoint; fine non confermata.'),
         Text('Attivazione: ${s.activation} s · Recupero: ${s.recovery} s'),
         _metric(true), _metric(false),
         const Divider(),

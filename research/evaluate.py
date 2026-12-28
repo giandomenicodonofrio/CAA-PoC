@@ -64,6 +64,7 @@ def features_at(frame, t, heart_source, hrv_source):
 
 def build_examples(manifest_path):
     examples, audit, seen = [], [], set()
+    signal_versions = set()
     for item in read_manifest(manifest_path).itertuples(index=False):
         path = (manifest_path.parent / item.file).resolve()
         frame = pd.read_csv(path, dtype={"session_id": str, "kind": str, "health_source": str})
@@ -79,6 +80,13 @@ def build_examples(manifest_path):
             raise ValueError("Invalid elapsed timestamps")
         if frame["mode"].nunique() != 1:
             raise ValueError("Mixed session modes")
+        versions = set(frame['signal_version'].dropna().astype(str)) if 'signal_version' in frame else {'legacy-flutter-v1'}
+        if len(versions) != 1:
+            raise ValueError('Missing or mixed signal versions within session')
+        if frame['mode'].iloc[0] == 'observation':
+            signal_versions.update(versions)
+            if len(signal_versions) > 1:
+                raise ValueError('Do not mix legacy and native signal versions; analyze separately')
         if frame["mode"].iloc[0] != "observation":
             audit.append({"session_id": sid, "status": "excluded_non_observation"})
             continue

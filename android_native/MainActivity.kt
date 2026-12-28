@@ -31,6 +31,27 @@ class MainActivity : FlutterFragmentActivity() {
             try {
                 when (call.method) {
                     "healthStatus", "healthPermission", "healthRead", "healthSettings" -> health.handle(call, result)
+                    "sensoryStatus" -> result.success(SensoryService.snapshot())
+                    "sensoryStart" -> {
+                        check(lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) {
+                            "Open the app before starting monitoring"
+                        }
+                        SensoryService.start(this, call.arguments as? Map<*, *> ?: emptyMap<String, Any>())
+                        result.success(null)
+                    }
+                    "sensoryStop" -> { SensoryService.stop(this); result.success(null) }
+                    "sensorySession" -> {
+                        SensoryService.beginSession(call.arguments as String)
+                        result.success(null)
+                    }
+                    "sensoryAnnotate" -> {
+                        SensoryService.annotate(call.argument<String>("id") ?: "", call.argument<String>("code") ?: "")
+                        result.success(null)
+                    }
+                    "sensorySpeech" -> {
+                        SensoryService.speech(call.arguments == true)
+                        result.success(null)
+                    }
                     "nfcStatus" -> result.success(when {
                         nfc == null -> "unavailable"
                         nfc?.isEnabled != true -> "disabled"

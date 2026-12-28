@@ -2,6 +2,17 @@ import 'package:flutter/services.dart';
 
 class DeviceBridge {
   static const channel = MethodChannel('caa/device');
+  static Future<Map<String, dynamic>> sensoryStatus() async =>
+      await channel.invokeMapMethod<String, dynamic>('sensoryStatus') ?? {};
+  static Future<void> sensoryStart(Map<String, Object> config) =>
+      channel.invokeMethod<void>('sensoryStart', config);
+  static Future<void> sensoryStop() => channel.invokeMethod<void>('sensoryStop');
+  static Future<void> sensorySession(String mode) =>
+      channel.invokeMethod<void>('sensorySession', mode);
+  static Future<void> sensoryAnnotate(String id, String code) =>
+      channel.invokeMethod<void>('sensoryAnnotate', {'id': id, 'code': code});
+  static Future<void> sensorySpeech(bool active) =>
+      channel.invokeMethod<void>('sensorySpeech', active);
   static Future<String> nfcStatus() async =>
       await channel.invokeMethod<String>('nfcStatus') ?? 'unavailable';
   static Future<void> startNfc() => channel.invokeMethod<void>('startNfc');

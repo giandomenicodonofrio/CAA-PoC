@@ -74,6 +74,16 @@ for attribute, resource in [
 ]:
     if attribute not in text:
         text = text.replace("<application", f'<application {attribute}="{resource}"', 1)
+for permission in ("FOREGROUND_SERVICE", "FOREGROUND_SERVICE_MICROPHONE",
+                   "POST_NOTIFICATIONS", "WAKE_LOCK"):
+    name = f"android.permission.{permission}"
+    if f'android:name="{name}"' not in text:
+        text = text.replace("<application", f'<uses-permission android:name="{name}" />\n    <application', 1)
+if ".SensoryService" not in text:
+    text = text.replace("</application>", """
+        <service android:name=".SensoryService" android:exported="false"
+            android:foregroundServiceType="microphone" android:stopWithTask="false" />
+    </application>""", 1)
 manifest.write_text(text, encoding="utf-8")
 xml_dir = android / "app/src/main/res/xml"
 xml_dir.mkdir(parents=True, exist_ok=True)
@@ -94,6 +104,7 @@ if "androidx.health.connect:connect-client" not in source:
 gradle.write_text(source, encoding="utf-8")
 activity = android / "app/src/main/kotlin/com/giandomenicodonofrio/aac_adaptive_poc/MainActivity.kt"
 activity.parent.mkdir(parents=True, exist_ok=True)
-for name in ("MainActivity.kt", "HealthBridge.kt", "PermissionsRationaleActivity.kt"):
+for name in ("MainActivity.kt", "HealthBridge.kt", "PermissionsRationaleActivity.kt",
+             "SensoryEngine.kt", "SensorySession.kt", "SensoryService.kt"):
     shutil.copyfile(ROOT / "android_native" / name, activity.parent / name)
 print("Android scaffold ready. Run flutter pub get, then flutter run.")

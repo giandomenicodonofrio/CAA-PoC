@@ -3,11 +3,9 @@ import 'dart:math';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_tts/flutter_tts.dart';
-import 'package:noise_meter/noise_meter.dart';
 import 'package:permission_handler/permission_handler.dart';
-import 'package:sensors_plus/sensors_plus.dart';
 
-import 'sensory_controller.dart';
+import 'device_bridge.dart';
 import 'profile.dart';
 import 'profile_editor.dart';
 import 'arasaac.dart';
@@ -86,18 +84,18 @@ class AdaptiveScreen extends StatefulWidget {
 class _AdaptiveScreenState extends State<AdaptiveScreen>
     with WidgetsBindingObserver {
   final _tts = FlutterTts();
-  var _detector = SensoryController();
+  String _sensorState = 'calm';
+  double? _noise, _motion;
   Profile _profile = const Profile();
   ProfileStore? _store;
   String _profileStatus = 'Caricamento profilo…';
-  TelemetrySession? _recording, _pendingRecording;
-  Duration? _recordingStart;
-  bool _recordingStarting = false, _recordingSaving = false;
+  String? _recording, _recordingMode;
+  int _recordingMs = 0;
+  bool _recordingStarting = false, _canReview = false, _stopping = false;
   String _recordingStatus = '';
-  final _clock = Stopwatch()..start();
-  StreamSubscription<NoiseReading>? _noiseSub;
-  StreamSubscription<UserAccelerometerEvent>? _motionSub;
   Timer? _timer;
+  bool _polling = false;
+  int _pollEpoch = 0;
   bool _monitoring = false;
   bool _starting = false;
   bool _foreground = true;
@@ -107,7 +105,6 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
   bool _diagnostics = false;
   bool _ttsReady = false;
   bool _speaking = false;
-  int _generation = 0;
   int _speechId = 0;
   String _phrase = '';
   String _sensorStatus = 'Sensori disattivati';
@@ -119,14 +116,12 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
     WidgetsBinding.instance.addObserver(this);
     unawaited(_initVoice());
     unawaited(_loadProfile());
+    unawaited(_refreshService());
   }
 
   void _applyProfile(Profile profile) {
     _profile = profile;
-    _detector = SensoryController(noiseThreshold: profile.noise,
-        movementThreshold: profile.motion,
-        activation: Duration(seconds: profile.activation),
-        recovery: Duration(seconds: profile.recovery));
+
   }
 
   Future<void> _loadProfile() async {
@@ -140,7 +135,6 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
         status = 'Profilo non leggibile. Vocabolario base attivo; salva un nuovo profilo.';
       }
       if (!mounted) return;
-      _stopMonitoring();
       setState(() {
         _store = store;
         _applyProfile(profile);
@@ -165,7 +159,7 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
   Future<void> _editProfile() async {
     final store = _store;
     if (store == null) return;
-    _stopMonitoring();
+    if (_monitoring || _starting) return;
     final profile = await Navigator.of(context).push<Profile>(MaterialPageRoute(
       builder: (_) => ProfileEditor(profile: _profile, store: store),
     ));
@@ -184,13 +178,9 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
     });
   }
 
-  int get _recordingMs => _recordingStart == null
-      ? 0 : (_clock.elapsed - _recordingStart!).inMilliseconds;
-
   Future<void> _startRecording() async {
     final store = _store;
-    if (store == null || _recording != null || _pendingRecording != null ||
-        _recordingStarting || _recordingSaving) {
+    if (store == null || _recording != null || _recordingStarting || _stopping) {
       return;
     }
     final mode = await showDialog<String>(context: context, builder: (context) => AlertDialog(
@@ -206,7 +196,7 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
         FilledButton(onPressed: () => Navigator.pop(context, 'observation'), child: const Text('Osservazione')),
       ],
     ));
-    if (!mounted || mode == null) return;
+    if (!mounted || mode == null || _recordingStarting) return;
     if (mode == 'wearable') {
       final consent = await showDialog<bool>(context: context, builder: (context) => AlertDialog(
         title: const Text('Abilitare dati cardiaci per questa sessione?'),
@@ -235,13 +225,8 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
         if (mounted) setState(() => _recordingStatus = 'Sensori non avviati. Riprova.');
         return;
       }
-      _detector.reset();
-      setState(() {
-        _recording = TelemetrySession.start(_profile, mode == 'wearable' ? 'observation' : mode,
-            wearableStartMs: mode == 'wearable' ? DateTime.now().millisecondsSinceEpoch : null);
-        _recordingStart = _clock.elapsed;
-        _recordingStatus = '';
-      });
+      await DeviceBridge.sensorySession(mode);
+      await _refreshService();
     } catch (_) {
       if (mounted) setState(() => _recordingStatus = 'Avvio sessione non riuscito.');
     } finally {
@@ -249,47 +234,11 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
     }
   }
 
-  void _finishRecording(String reason) {
-    final session = _recording;
-    if (session == null) return;
-    final elapsed = _recordingMs;
-    final anchor = session.wearableStartMs;
-    if (anchor != null &&
-        (DateTime.now().millisecondsSinceEpoch - anchor - elapsed).abs() > 2000) {
-      session.clearWearable();
-    }
-    session.finish(elapsed, reason);
-    _recording = null;
-    _recordingStart = null;
-    _pendingRecording = session;
-    unawaited(_saveRecording());
-  }
-
-  Future<void> _saveRecording() async {
-    final session = _pendingRecording;
-    final store = _store;
-    if (session == null || store == null || _recordingSaving) return;
-    _recordingSaving = true;
-    try {
-      await TelemetryStore(store).save(session);
-      _pendingRecording = null;
-      _recordingStatus = 'Sessione salvata';
-    } catch (_) {
-      _recordingStatus = 'Salvataggio non riuscito. Riprova prima di chiudere l’app.';
-    } finally {
-      _recordingSaving = false;
-      if (mounted) setState(() {});
-    }
-  }
-
   Future<void> _openTelemetry() async {
     final store = _store;
-    if (store == null || _recordingSaving || _recordingStarting) return;
-    if (_recording != null) {
-      _stopMonitoring();
-      return;
-    }
-    _stopMonitoring();
+    if (store == null || _recordingStarting || _stopping) return;
+    await _refreshService();
+    if (!mounted || _recording != null) return;
     await Navigator.of(context).push<void>(MaterialPageRoute(
       builder: (_) => TelemetryScreen(store: TelemetryStore(store)),
     ));
@@ -298,12 +247,7 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
   Widget _recordingBar() {
     final s = _recording;
     if (s == null) {
-      return Row(children: [
-        Expanded(child: Text(_recordingSaving ? 'Salvataggio sessione…' : _recordingStatus,
-            style: const TextStyle(fontSize: 12))),
-        if (_pendingRecording != null && !_recordingSaving)
-          TextButton(onPressed: _saveRecording, child: const Text('Riprova')),
-      ]);
+      return Text(_recordingStatus, style: const TextStyle(fontSize: 12));
     }
     return Row(children: [
       const Icon(Icons.fiber_manual_record, color: Colors.red, size: 16),
@@ -313,19 +257,20 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
       PopupMenuButton<String>(
         tooltip: 'Annota osservazione',
         icon: const Icon(Icons.edit_note),
-        onSelected: (value) => setState(() {
-          if (!identical(_recording, s)) return;
-          if (observationCodes.contains(value)) {
-            s.annotate(_recordingMs, value);
-          } else {
-            s.review(_recordingMs, value == 'review_uncertain' ? 'uncertain' : value);
+        onSelected: (value) async {
+          if (_recording != s) return;
+          try {
+            await DeviceBridge.sensoryAnnotate(s, value);
+            await _refreshService();
+          } catch (_) {
+            if (mounted) setState(() => _recordingStatus = 'Annotazione non riuscita');
           }
-        }),
+        },
         itemBuilder: (_) => [
           const PopupMenuItem(value: 'observed_discomfort', child: Text('Osservato disagio')),
           const PopupMenuItem(value: 'observed_no_discomfort', child: Text('Nessun disagio osservato')),
           const PopupMenuItem(value: 'uncertain', child: Text('Osservazione incerta')),
-          if (s.canReview) ...[
+          if (_canReview) ...[
             const PopupMenuDivider(),
             const PopupMenuItem(value: 'confirmed_by_observer', child: Text('Ultima attivazione: confermata')),
             const PopupMenuItem(value: 'not_confirmed_by_observer', child: Text('Ultima attivazione: non confermata')),
@@ -341,7 +286,7 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
   Future<void> _openTools(bool nfc) async {
     final store = _store;
     if (store == null) return;
-    _stopMonitoring();
+    if (_monitoring && !nfc) return;
     await Navigator.of(context).push<void>(MaterialPageRoute(
       builder: (_) => nfc
           ? NfcScreen(profile: _profile, store: store,
@@ -351,7 +296,6 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
   }
 
   Future<void> _openComposer() async {
-    _stopMonitoring();
     await Navigator.of(context).push<void>(MaterialPageRoute(
       builder: (_) => ComposerScreen(profile: _profile, store: _store, onSpeak: _speak),
     ));
@@ -382,9 +326,9 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
       _phrase = phrase;
       _speaking = _ttsReady;
     });
-    _detector.clearNoise();
     if (!_ttsReady) return;
     try {
+      if (_monitoring) await DeviceBridge.sensorySpeech(true);
       await _tts.stop();
       if (!mounted || id != _speechId || !_foreground) return;
       final result = await _tts.speak(phrase);
@@ -397,125 +341,138 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
       }
     } finally {
       if (mounted && id == _speechId) {
-        _detector.clearNoise();
-        setState(() => _speaking = false);
+        await _endNativeSpeech();
+        if (mounted && id == _speechId) setState(() => _speaking = false);
       }
+    }
+  }
+
+  Future<void> _refreshService() async {
+    if (_polling || !mounted || !_foreground) return;
+    final epoch = _pollEpoch;
+    _polling = true;
+    try {
+      final status = await DeviceBridge.sensoryStatus();
+      if (!mounted || !_foreground || epoch != _pollEpoch) return;
+      final previous = _sensorState;
+      final active = status['active'] == true;
+      final state = status['state'] as String? ?? 'calm';
+      setState(() {
+        _monitoring = active;
+        _sensorState = state;
+        _noise = (status['noise'] as num?)?.toDouble();
+        _motion = (status['motion'] as num?)?.toDouble();
+        _recording = status['recording_id'] as String?;
+        _recordingMode = status['mode'] as String?;
+        _recordingMs = (status['elapsed_ms'] as num?)?.toInt() ?? 0;
+        _canReview = status['can_review'] == true;
+        _recordingStatus = status['recording_status'] as String? ?? '';
+        _sensorStatus = status['status'] as String? ?? 'Sensori disattivati';
+        if (active && status['motion_available'] == false) {
+          _sensorStatus += ' · accelerometro lineare non disponibile';
+        }
+        if (active && state != previous && _autoCompact && !_help &&
+            _recordingMode != 'baseline') {
+          _compact = state == 'alert';
+        }
+      });
+      if (active || status['starting'] == true || _starting) {
+        _timer ??= Timer.periodic(const Duration(milliseconds: 500), (_) {
+          unawaited(_refreshService());
+        });
+      } else {
+        _timer?.cancel();
+        _timer = null;
+      }
+    } catch (_) {
+      // Flutter widget tests and unsupported platforms have no native service.
+      if (mounted && _monitoring) {
+        setState(() => _sensorStatus = 'Connessione al servizio non disponibile');
+      }
+    } finally {
+      _polling = false;
     }
   }
 
   Future<void> _startMonitoring() async {
-    if (_starting || _monitoring || !_foreground) return;
-    final generation = ++_generation;
-    setState(() {
-      _starting = true;
-      _sensorStatus = 'Avvio sensori…';
-    });
-    bool microphone = false;
+    if (_starting || _monitoring || !_foreground || _stopping) return;
+    setState(() { _starting = true; _sensorStatus = 'Richiesta autorizzazione…'; });
     try {
-      microphone = (await Permission.microphone.request()).isGranted;
+      final consent = await showDialog<bool>(context: context, builder: (context) => AlertDialog(
+        title: const Text('Monitoraggio anche in background'),
+        content: const Text('Il microfono e il movimento saranno elaborati anche a schermo bloccato. '
+            'Nessun audio viene salvato. Attiva solo con il consenso appropriato; '
+            'la notifica permanente consente di fermare i sensori. Limite 60 minuti, '
+            '15 minuti per una sessione registrata. Non è un sistema di sorveglianza clinica.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Annulla')),
+          FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('Attiva')),
+        ],
+      ));
+      if (!mounted || !_foreground || consent != true) return;
+      if (!(await Permission.microphone.request()).isGranted) {
+        if (mounted) setState(() => _sensorStatus = 'Microfono non autorizzato');
+        return;
+      }
+      if (!(await Permission.notification.request()).isGranted) {
+        if (mounted) setState(() => _sensorStatus = 'Abilita le notifiche per il monitoraggio');
+        return;
+      }
+      if (!mounted || !_foreground) return;
+      ++_speechId;
+      await _stopSpeech();
+      if (!mounted || !_foreground) return;
+      setState(() => _speaking = false);
+      await DeviceBridge.sensoryStart({
+        'noise': _profile.noise, 'motion': _profile.motion,
+        'activation': _profile.activation, 'recovery': _profile.recovery,
+      });
+      for (var i = 0; i < 20 && mounted && _foreground; i++) {
+        await _refreshService();
+        if (_monitoring) break;
+        await Future<void>.delayed(const Duration(milliseconds: 250));
+      }
     } catch (_) {
-      microphone = false;
+      if (mounted) setState(() => _sensorStatus = 'Avvio non riuscito: controlla permessi e notifiche');
+    } finally {
+      if (mounted) setState(() => _starting = false);
     }
-    if (!mounted || generation != _generation || !_foreground) return;
-    _detector.reset();
-    setState(() {
-      _monitoring = true;
-      _starting = false;
-      _sensorStatus = microphone
-          ? 'Monitoraggio sperimentale attivo'
-          : 'Microfono non autorizzato; solo movimento';
-    });
-    if (microphone) {
-      try {
-        _noiseSub = NoiseMeter().noise.listen(
-          (reading) {
-            if (_monitoring && generation == _generation && !_speaking) {
-              _detector.updateNoise(reading.meanDecibel, _clock.elapsed);
-            }
-          },
-          onError: (Object error) {
-            if (!mounted || generation != _generation) return;
-            _detector.clearNoise();
-            setState(() => _sensorStatus = 'Microfono non disponibile');
-          },
-          cancelOnError: true,
-        );
-      } catch (_) {
-        _detector.clearNoise();
-        setState(() => _sensorStatus = 'Microfono non disponibile');
-      }
-    }
-    try {
-      _motionSub = userAccelerometerEventStream(
-        samplingPeriod: const Duration(milliseconds: 100),
-      ).listen(
-        (event) {
-          if (_monitoring && generation == _generation) {
-            final magnitude = sqrt(
-                event.x * event.x + event.y * event.y + event.z * event.z);
-            _detector.updateMovement(magnitude, _clock.elapsed);
-          }
-        },
-        onError: (Object error) {
-          if (!mounted || generation != _generation) return;
-          _detector.clearMovement();
-          setState(() => _sensorStatus = 'Accelerometro non disponibile');
-        },
-        cancelOnError: true,
-      );
-    } catch (_) {
-      setState(() => _sensorStatus = 'Accelerometro non disponibile');
-    }
-    _timer = Timer.periodic(const Duration(milliseconds: 200), (_) {
-      if (!mounted || !_monitoring) return;
-      final previous = _detector.state;
-      _detector.tick(_clock.elapsed);
-      if (_detector.state != previous && _autoCompact && !_help &&
-          _recording?.mode != 'baseline') {
-        _compact = _detector.state == SensoryState.alert;
-      }
-      final session = _recording;
-      if (session != null) {
-        final ms = _recordingMs;
-        if (ms >= TelemetrySession.maxDurationMs || session.full) {
-          _finishRecording('limit');
-          _stopMonitoring();
-          return;
-        }
-        if (_detector.state != previous) session.transition(ms, _detector.state.name);
-        session.sample(ms, _detector.noise, _detector.movement,
-            _detector.state.name, tts: _speaking);
-      }
-      if (_diagnostics || previous != _detector.state || session != null) setState(() {});
-    });
   }
 
-  void _stopMonitoring({bool notify = true}) {
-    _finishRecording('monitoring_stopped');
-    ++_generation;
-    _timer?.cancel();
-    final noise = _noiseSub;
-    final motion = _motionSub;
-    _noiseSub = null;
-    _motionSub = null;
-    if (noise != null) unawaited(noise.cancel());
-    if (motion != null) unawaited(motion.cancel());
-    _detector.reset();
-    _monitoring = false;
-    _starting = false;
-    _sensorStatus = 'Sensori disattivati';
-    if (notify && mounted) setState(() {});
+  Future<void> _stopMonitoring() async {
+    if (_stopping) return;
+    setState(() => _stopping = true);
+    try {
+      await DeviceBridge.sensoryStop();
+      await _refreshService();
+    } catch (_) {
+      if (mounted) setState(() => _sensorStatus = 'Stop non confermato: usa la notifica Android');
+    } finally {
+      if (mounted) setState(() => _stopping = false);
+    }
+  }
+
+  Future<void> _endNativeSpeech() async {
+    try {
+      await DeviceBridge.sensorySpeech(false);
+    } catch (_) {
+      // Native acquisition stops if its TTS suppression deadline expires.
+    }
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed) _foreground = true;
-    // The Android permission dialog can temporarily mark the app inactive.
+    if (state == AppLifecycleState.resumed) {
+      _foreground = true;
+      unawaited(_refreshService());
+    }
     if (state == AppLifecycleState.paused ||
         state == AppLifecycleState.hidden ||
         state == AppLifecycleState.detached) {
       _foreground = false;
-      _stopMonitoring();
+      ++_pollEpoch;
+      _timer?.cancel();
+      _timer = null;
       ++_speechId;
       _speaking = false;
       unawaited(_stopSpeech());
@@ -525,15 +482,17 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
   Future<void> _stopSpeech() async {
     try {
       await _tts.stop();
+      await _endNativeSpeech();
     } catch (_) {
-      // A missing engine or plugin must not break lifecycle cleanup.
+      // If stopping speech is not confirmed, native timeout is fail-closed.
     }
   }
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
-    _stopMonitoring(notify: false);
+    ++_pollEpoch;
+    _timer?.cancel();
     ++_speechId;
     unawaited(_stopSpeech());
     super.dispose();
@@ -544,7 +503,6 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
   Future<void> _stopVoiceFromUi() async {
     ++_speechId;
     setState(() => _speaking = false);
-    _detector.clearNoise();
     await _stopSpeech();
   }
 
@@ -597,16 +555,16 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
               children: [
                 Text('Impostazioni sperimentali',
                     style: Theme.of(context).textTheme.titleLarge),
-                const Text('I segnali non misurano lo stress. Il microfono '
-                    'viene usato solo in primo piano e non salva registrazioni.'),
+                const Text('I segnali non misurano lo stress. Il servizio continua '
+                    'anche in background, con notifica di stop. Non salva audio.'),
                 SwitchListTile(
                   title: const Text('Monitoraggio rumore e movimento'),
                   value: _monitoring || _starting,
-                  onChanged: (value) async {
+                  onChanged: _starting || _stopping ? null : (value) async {
                     if (value) {
                       await _startMonitoring();
                     } else {
-                      _stopMonitoring();
+                      await _stopMonitoring();
                     }
                     if (context.mounted) refresh(() {});
                   },
@@ -651,8 +609,8 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
 
   @override
   Widget build(BuildContext context) {
-    final alert = _monitoring && _detector.state == SensoryState.alert;
-    final navigating = !_recordingStarting && !_starting;
+    final alert = _monitoring && _sensorState == 'alert';
+    final navigating = !_recordingStarting && !_starting && !_stopping;
     return Scaffold(
       appBar: AppBar(
         title: const Text('Comunicatore'),
@@ -671,17 +629,17 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
             },
             itemBuilder: (_) => [
               const PopupMenuItem(value: 'nfc', child: Text('Tessere NFC')),
-              const PopupMenuItem(value: 'backup', child: Text('Backup profilo')),
+              PopupMenuItem(value: 'backup', enabled: !_monitoring, child: const Text('Backup profilo')),
               PopupMenuItem(value: 'record', enabled: _recording == null &&
-                  _pendingRecording == null && !_recordingStarting && !_recordingSaving,
+                  !_recordingStarting && !_stopping,
                   child: const Text('Avvia sessione sensoriale')),
               PopupMenuItem(value: 'telemetry', enabled: _recording == null &&
-                  !_recordingStarting && !_recordingSaving, child: const Text('Telemetria e CSV')),
+                  !_recordingStarting && !_stopping, child: const Text('Telemetria e CSV')),
             ],
           ),
           IconButton(
             tooltip: 'Profilo e vocabolario',
-            onPressed: _store == null || !navigating ? null : _editProfile,
+            onPressed: _store == null || !navigating || _monitoring ? null : _editProfile,
             icon: const Icon(Icons.edit_note),
           ),
           IconButton(
@@ -703,15 +661,23 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
                 padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
                 sliver: SliverToBoxAdapter(child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                    if (_recording != null || _recordingSaving || _recordingStatus.isNotEmpty)
+                    if (_monitoring)
+                      Row(children: [
+                        const Icon(Icons.sensors, size: 20),
+                        const SizedBox(width: 8),
+                        Expanded(child: Text(_sensorStatus)),
+                        IconButton(tooltip: 'Ferma monitoraggio', onPressed: _stopping ? null : _stopMonitoring,
+                            icon: const Icon(Icons.stop_circle_outlined)),
+                      ]),
+                    if (_recording != null || _recordingStatus.isNotEmpty)
                       _recordingBar(),
                     if (!_ttsReady)
                       Text(_voiceStatus, style: Theme.of(context).textTheme.bodySmall),
                     if (_profileStatus.isNotEmpty)
                       Text(_profileStatus, style: Theme.of(context).textTheme.bodySmall),
                     if (_diagnostics)
-                      Text('PCM: ${_detector.noise?.toStringAsFixed(1) ?? "—"} '
-                          '| Movimento: ${_detector.movement?.toStringAsFixed(1) ?? "—"} m/s²\n'
+                      Text('PCM: ${_noise?.toStringAsFixed(1) ?? "—"} '
+                          '| Movimento: ${_motion?.toStringAsFixed(1) ?? "—"} m/s²\n'
                           '$_sensorStatus'),
                     if (!_help) ...[
                       Text(_compact ? 'Opzioni rapide' : 'Cosa vuoi comunicare?',
