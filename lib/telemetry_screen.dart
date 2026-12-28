@@ -5,6 +5,7 @@ import 'telemetry.dart';
 import 'health_panel.dart';
 import 'shadow_screen.dart';
 import 'ble_packet.dart';
+import 'session_quality.dart';
 
 class TelemetryScreen extends StatefulWidget {
   const TelemetryScreen({super.key, required this.store});
@@ -17,6 +18,8 @@ class _TelemetryScreenState extends State<TelemetryScreen> {
   List<TelemetrySession> _sessions = [];
   String _status = 'Caricamento…';
   bool _busy = false;
+  String _filter = 'all';
+  bool _readable = false;
 
   @override
   void initState() {
@@ -30,11 +33,20 @@ class _TelemetryScreenState extends State<TelemetryScreen> {
       if (mounted) {
         setState(() {
           _sessions = sessions;
+          _readable = true;
+          if (_filter != 'all' && _filter != 'unassigned' &&
+              !sessions.any((s) => s.participantId == _filter)) {
+            _filter = 'all';
+          }
           _status = sessions.isEmpty ? 'Nessuna sessione salvata' : '';
         });
       }
     } catch (_) {
-      if (mounted) setState(() => _status = 'Archivio non leggibile. Puoi cancellarlo.');
+      if (mounted) setState(() {
+        _readable = false;
+        _sessions = [];
+        _status = 'Archivio non leggibile o migrazione interrotta. I dati originali non vengono eliminati in caso di errore di migrazione.';
+      });
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -64,6 +76,80 @@ class _TelemetryScreenState extends State<TelemetryScreen> {
     }
   }
 
+  List<String> get _participants =>
+      _sessions.map((s) => s.participantId).whereType<String>().toSet().toList()..sort();
+
+  Future<void> _assign(TelemetrySession s) async {
+    if (_busy || !_readable) return;
+    final selection = await showDialog<String>(context: context, builder: (context) => SimpleDialog(
+      title: const Text('Assegna partecipante'),
+      children: [
+        const Padding(padding: EdgeInsets.all(16), child: Text(
+            'Associa solo sessioni della stessa persona consenziente. '
+            'Il codice è casuale, non un nome e non rende i dati anonimi.')),
+        SimpleDialogOption(onPressed: () => Navigator.pop(context, 'new'),
+            child: const Text('Nuovo codice casuale')),
+        for (final code in _participants)
+          SimpleDialogOption(onPressed: () => Navigator.pop(context, code), child: Text(code)),
+        SimpleDialogOption(onPressed: () => Navigator.pop(context, 'unassigned'),
+            child: const Text('Rimuovi associazione')),
+        SimpleDialogOption(onPressed: () => Navigator.pop(context), child: const Text('Annulla')),
+      ],
+    ));
+    if (selection == null || !mounted) return;
+    setState(() => _busy = true);
+    try {
+      await widget.store.assign(s.id, selection == 'unassigned' ? null : selection);
+      if (mounted) await _load();
+    } catch (_) {
+      if (mounted) setState(() => _status = 'Assegnazione non riuscita');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _exportDataset() async {
+    final candidates = _sessions.where((s) => s.participantId != null).toList();
+    final selected = <String>{};
+    final ok = await showDialog<bool>(context: context, builder: (context) => StatefulBuilder(
+      builder: (context, refresh) => AlertDialog(
+        title: const Text('Esporta dataset di ricerca'),
+        content: SizedBox(width: 420, child: SingleChildScrollView(child: Column(
+          mainAxisSize: MainAxisSize.min, children: [
+            const Text('Seleziona solo sessioni autorizzate alla ricerca. Lo ZIP '
+                'non è cifrato: contiene dati sensibili pseudonimizzati. '
+                'Le sessioni senza partecipante non sono esportabili in blocco.'),
+            for (final s in candidates)
+              CheckboxListTile(
+                value: selected.contains(s.id),
+                title: Text(s.participantId!),
+                subtitle: Text('${s.id} · ${s.mode} · ${SessionQuality(s).partial ? "parziale" : "salvata"}'),
+                onChanged: (value) => refresh(() {
+                  if (value == true) { selected.add(s.id); } else { selected.remove(s.id); }
+                }),
+              ),
+          ],
+        ))),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Annulla')),
+          FilledButton(onPressed: selected.isEmpty ? null : () => Navigator.pop(context, true),
+              child: const Text('Esporta ZIP')),
+        ],
+      ),
+    ));
+    if (ok != true || !mounted) return;
+    setState(() => _busy = true);
+    try {
+      final entries = researchDataset(candidates.where((s) => selected.contains(s.id)).toList());
+      final saved = await DeviceBridge.exportDataset(entries);
+      if (mounted) setState(() => _status = saved ? 'Dataset esportato' : 'Esportazione annullata');
+    } catch (_) {
+      if (mounted) setState(() => _status = 'Esportazione non riuscita: seleziona meno sessioni o verifica archivio');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
   @override
   Widget build(BuildContext context) => PopScope(canPop: !_busy, child: Scaffold(
     appBar: AppBar(title: const Text('Telemetria sperimentale')),
@@ -74,20 +160,46 @@ class _TelemetryScreenState extends State<TelemetryScreen> {
       Text('${_sessions.length} / ${TelemetryStore.maxSessions} sessioni'),
       if (_busy) const LinearProgressIndicator(),
       Text(_status),
-      for (final s in _sessions)
+      if (_readable) ...[
+        DropdownButton<String>(
+          isExpanded: true,
+          value: _filter,
+          onChanged: _busy ? null : (value) => setState(() => _filter = value ?? 'all'),
+          items: [
+            const DropdownMenuItem(value: 'all', child: Text('Tutti i partecipanti')),
+            const DropdownMenuItem(value: 'unassigned', child: Text('Non assegnate')),
+            for (final code in _participants) DropdownMenuItem(value: code, child: Text(code)),
+          ],
+        ),
+        FilledButton.icon(onPressed: _busy || _participants.isEmpty ? null : _exportDataset,
+            icon: const Icon(Icons.download), label: const Text('Esporta dataset ZIP')),
+      ],
+      for (final s in _sessions.where((s) => _filter == 'all' ||
+          (_filter == 'unassigned' ? s.participantId == null : s.participantId == _filter)))
         ListTile(
           title: Text(s.mode == 'baseline' ? 'Calibrazione tecnica' : 'Osservazione'),
-          subtitle: Text('${s.id} · ${(s.durationMs / 1000).round()} s · ${s.alertCount} attivazioni'),
+          subtitle: Text('${s.participantId ?? "Non assegnata"} · ${s.id}\n'
+              '${(s.durationMs / 1000).round()} s · ${s.alertCount} attivazioni'),
           onTap: _busy ? null : () => Navigator.of(context).push<void>(MaterialPageRoute(
               builder: (_) => _SessionDetails(session: s, store: widget.store,
-                  baselines: _sessions.where((b) => b.mode == 'baseline' && b.signalVersion == s.signalVersion).toList()))),
-          trailing: IconButton(tooltip: 'Cancella sessione',
-              onPressed: _busy ? null : () => _delete(s.id), icon: const Icon(Icons.delete_outline)),
+                  baselines: _sessions.where((b) => b.mode == 'baseline' &&
+                      b.signalVersion == s.signalVersion && b.participantId == s.participantId).toList()))),
+          trailing: PopupMenuButton<String>(
+            enabled: !_busy,
+            tooltip: 'Azioni sessione',
+            onSelected: (value) {
+              if (value == 'assign') { _assign(s); } else { _delete(s.id); }
+            },
+            itemBuilder: (_) => const [
+              PopupMenuItem(value: 'assign', child: Text('Assegna partecipante')),
+              PopupMenuItem(value: 'delete', child: Text('Cancella sessione')),
+            ],
+          ),
         ),
-      OutlinedButton(onPressed: _busy ? null : () => _delete(null),
+      OutlinedButton(onPressed: _busy || !_readable ? null : () => _delete(null),
           child: const Text('Cancella tutte le sessioni')),
       const Text('Le sessioni sono conservate localmente fino alla cancellazione. '
-          'Non includono un’identità, ma possono essere dati sensibili.'),
+          'I codici casuali sono pseudonimi: possono essere dati sensibili.'),
     ]),
   ));
 }
@@ -138,6 +250,21 @@ class _SessionDetailsState extends State<_SessionDetails> {
     )));
   }
 
+  Widget _qualityCard(SessionQuality q) => Card(child: Padding(
+    padding: const EdgeInsets.all(12),
+    child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      const Text('Copertura dei dati', style: TextStyle(fontWeight: FontWeight.bold)),
+      Text('Secondi valutabili: ${q.expectedBins}'),
+      Text('Rumore valido: ${q.percent(q.noiseBins)}'),
+      Text('Movimento valido: ${q.percent(q.motionBins)}'),
+      Text('Entrambi validi: ${q.percent(q.jointBins)}'),
+      Text('Secondi con TTS: ${q.ttsBins}'),
+      Text('Annotazioni indipendenti: ${q.observations}'),
+      Text('Fine: ${q.endReason}'),
+      const Text('Copertura per intervalli di un secondo; non rappresenta una validazione clinica.'),
+    ]),
+  ));
+
   Widget _bleSummary(List<BlePacket> packets) {
     final valid = packets.where((p) => p.validHeartRate).toList();
     final rmssd = packets.where((p) => p.rmssd != null).toList();
@@ -172,6 +299,8 @@ class _SessionDetailsState extends State<_SessionDetails> {
             style: Theme.of(context).textTheme.headlineSmall),
         Text('Durata: ${(s.durationMs / 1000).round()} s'),
         Text('Motore: ${s.signalVersion}'),
+        Text('Partecipante: ${s.participantId ?? "Non assegnato"}'),
+        _qualityCard(SessionQuality(s)),
         if (s.rows.isNotEmpty && s.rows.last.code == 'interrupted_checkpoint')
           const Text('Sessione parziale recuperata dall’ultimo checkpoint; fine non confermata.'),
         Text('Attivazione: ${s.activation} s · Recupero: ${s.recovery} s'),

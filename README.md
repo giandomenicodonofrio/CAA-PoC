@@ -245,3 +245,34 @@ Nessuna influenza automatica sull'interfaccia CAA. Il replay e la pipeline
 Python esistenti non utilizzano ancora le colonne BLE; l'analisi sarà estesa
 con un protocollo dedicato. Compatibilità reale e consumo da verificare su
 hardware, secondo docs/qa-v0.10.md.
+
+
+## Versione 0.11.0 — Multimodal Data Platform
+
+L'archivio Android usa SQLite privato in noBackupFilesDir, con tabelle
+sessions, streams e archive_meta. I checkpoint sono transazioni che
+aggiungono nuove righe e sostituiscono il marcatore di fine precedente.
+Il database è l'unica fonte produttiva; Flutter usa il bridge nativo.
+Il formato JSON di scambio e il CSV schema 3 restano compatibili.
+Al primo accesso migrazione dei JSON in telemetry-v1: transazione unica,
+poi rimozione dei file migrati e dei loro residui; errori bloccano
+l'archivio senza reimportare o sovrascrivere dati. Non cancellare i dati
+dell'app per tentare di risolvere una migrazione fallita. Limite 20 sessioni.
+Il database è privato ed escluso dal backup automatico, non cifrato
+dall'app; secure_delete non garantisce cancellazione fisica su flash.
+
+Telemetria → Azioni sessione → Assegna partecipante: creare o selezionare
+un codice casuale, senza nome/anagrafica. Nessuna assegnazione automatica.
+I gruppi non assegnati restano disponibili per consultazione; il replay
+filtra le baseline per versione del motore e codice partecipante.
+La qualità mostra copertura per bin di un secondo, TTS, dati mancanti,
+annotazioni e sessioni parziali. Esporta dataset ZIP selettivamente:
+manifest.csv, quality.csv e CSV delle sessioni assegnate. File non cifrati,
+sensibili e pseudonimizzati; nessun upload automatico.
+
+Il valutatore Python ora supporta separatamente sorgenti BLE e Health Connect.
+Il manifest richiede una scelta della sorgente; l'export precompila BLE per
+sessioni BLE autorizzate e none altrimenti. L'analisi non usa valori futuri,
+non interpola, non tratta le attivazioni automatiche come etichette.
+Non sono ancora introdotte inferenza live o personalizzazione automatica.
+Vedere docs/qa-v0.11.md per la verifica su dispositivo.

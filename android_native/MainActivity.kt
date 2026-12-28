@@ -8,6 +8,9 @@ import io.flutter.embedding.android.FlutterFragmentActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 import java.io.ByteArrayOutputStream
+import java.util.zip.ZipOutputStream
+import java.util.zip.ZipEntry
+import org.json.JSONObject
 
 class MainActivity : FlutterFragmentActivity() {
     private val health by lazy { HealthBridge(this) }
@@ -44,6 +47,21 @@ class MainActivity : FlutterFragmentActivity() {
                     }
                     "bleStopScan" -> { SensoryService.bleStopScan(); result.success(null) }
                     "bleDisconnect" -> { SensoryService.bleDisconnect(); result.success(null) }
+                    "archiveCount", "archiveIds", "archiveRead", "archiveWearable",
+                    "archiveAssign", "archiveDelete", "archiveDeleteAll" -> {
+                        SensoryService.requireArchiveIdle()
+                        val archive = TelemetryArchive.of(this)
+                        when (call.method) {
+                            "archiveCount" -> result.success(archive.count())
+                            "archiveIds" -> result.success(archive.ids())
+                            "archiveRead" -> result.success(archive.read(call.arguments as String).toString())
+                            "archiveWearable" -> { archive.updateWearable(JSONObject(call.arguments as String)); result.success(null) }
+                            "archiveAssign" -> result.success(archive.assign(
+                                call.argument<String>("id") ?: error("Missing id"), call.argument<String>("selection")))
+                            "archiveDelete" -> { archive.delete(call.arguments as String); result.success(null) }
+                            "archiveDeleteAll" -> { archive.deleteAll(); result.success(null) }
+                        }
+                    }
                     "sensoryStatus" -> result.success(SensoryService.snapshot())
                     "sensoryStart" -> {
                         check(lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) {
@@ -93,20 +111,25 @@ class MainActivity : FlutterFragmentActivity() {
                         }
                     }
                     "stopNfc" -> { stopReader(); result.success(null) }
-                    "exportFile", "exportCsv", "importFile" -> {
+                    "exportFile", "exportCsv", "exportDataset", "importFile" -> {
                         if (pending != null) {
                             result.error("BUSY", "File operation already in progress", null)
                         } else {
                             val exporting = call.method != "importFile"
                             val csv = call.method == "exportCsv"
-                            val bytes = if (exporting) call.arguments as? ByteArray else null
+                            val dataset = call.method == "exportDataset"
+                            val bytes = if (dataset) {
+                                SensoryService.requireArchiveIdle()
+                                zipDataset(call.arguments as? Map<*, *> ?: error("Invalid dataset"))
+                            } else if (exporting) call.arguments as? ByteArray else null
                             if (exporting && (bytes == null || bytes.size > limit)) {
                                 result.error("FILE", "Invalid backup", null)
                             } else {
                                 val intent = Intent(if (exporting) Intent.ACTION_CREATE_DOCUMENT else Intent.ACTION_OPEN_DOCUMENT)
                                 intent.addCategory(Intent.CATEGORY_OPENABLE)
-                                intent.type = if (csv) "text/csv" else if (exporting) "application/json" else "*/*"
-                                if (exporting) intent.putExtra(Intent.EXTRA_TITLE, if (csv) "caa-telemetry.csv" else "caa-profile.json")
+                                intent.type = if (dataset) "application/zip" else if (csv) "text/csv" else if (exporting) "application/json" else "*/*"
+                                if (exporting) intent.putExtra(Intent.EXTRA_TITLE,
+                                    if (dataset) "caa-dataset.zip" else if (csv) "caa-telemetry.csv" else "caa-profile.json")
                                 pending = result
                                 exportBytes = bytes
                                 try {
@@ -126,6 +149,26 @@ class MainActivity : FlutterFragmentActivity() {
                 result.error("DEVICE", e.message, null)
             }
         }
+    }
+
+    private fun zipDataset(entries: Map<*, *>): ByteArray {
+        require(entries.size in 3..23)
+        val output = ByteArrayOutputStream()
+        var total = 0L
+        ZipOutputStream(output).use { zip ->
+            for ((key, value) in entries) {
+                val name = key as? String ?: error("Invalid file name")
+                val bytes = value as? ByteArray ?: error("Invalid file")
+                require(name in listOf("manifest.csv", "quality.csv", "README.txt") ||
+                    Regex("sessions/[0-9a-f]{16}\\.csv").matches(name))
+                total += bytes.size
+                require(total <= limit)
+                zip.putNextEntry(ZipEntry(name).apply { time = 0L })
+                zip.write(bytes)
+                zip.closeEntry()
+            }
+        }
+        return output.toByteArray()
     }
 
     private fun stopReader() {

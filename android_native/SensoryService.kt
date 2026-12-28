@@ -23,7 +23,6 @@ import android.os.IBinder
 import android.os.Looper
 import android.os.PowerManager
 import android.os.SystemClock
-import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
 
 class SensoryService : Service(), SensorEventListener {
@@ -107,6 +106,10 @@ class SensoryService : Service(), SensorEventListener {
 
         fun bleStopScan() { active?.ble?.stopScan() }
         fun bleDisconnect() { active?.ble?.disconnect() }
+
+        fun requireArchiveIdle() {
+            check(active?.session == null && !pending) { "Stop the recording before opening the archive" }
+        }
 
         fun beginSession(mode: String) {
             (active ?: error("Service not active")).begin(mode)
@@ -269,13 +272,13 @@ class SensoryService : Service(), SensorEventListener {
         require(mode in listOf("baseline", "observation", "wearable", "ble"))
         if (mode == "ble") check(ble?.isReady == true) { "Connect the heart sensor first" }
         ble?.stopScan()
-        val dir = File(filesDir, "telemetry-v1")
-        check((dir.listFiles()?.count { it.name.endsWith(".json") } ?: 0) < 20) { "Archive full" }
+        val archive = TelemetryArchive.of(this)
+        check(archive.count() < TelemetryArchive.MAX_SESSIONS) { "Archive full" }
         val now = SystemClock.elapsedRealtime()
         ble?.resetWindow(now)
         engine.reset()
         val candidate = SensorySession(if (mode == "wearable" || mode == "ble") "observation" else mode, engine, now,
-            if (mode == "wearable") System.currentTimeMillis() else null, dir, mode == "ble")
+            if (mode == "wearable") System.currentTimeMillis() else null, archive, mode == "ble")
         candidate.save(now, System.currentTimeMillis(), "interrupted_checkpoint")
         session = candidate
         lastCheckpoint = now

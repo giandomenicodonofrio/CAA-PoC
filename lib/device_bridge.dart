@@ -2,6 +2,21 @@ import 'package:flutter/services.dart';
 
 class DeviceBridge {
   static const channel = MethodChannel('caa/device');
+  static Future<int> archiveCount() async =>
+      await channel.invokeMethod<int>('archiveCount') ?? 0;
+  static Future<List<String>> archiveIds() async =>
+      await channel.invokeListMethod<String>('archiveIds') ?? [];
+  static Future<String> archiveRead(String id) async =>
+      (await channel.invokeMethod<String>('archiveRead', id))!;
+  static Future<void> archiveWearable(String json) =>
+      channel.invokeMethod<void>('archiveWearable', json);
+  static Future<String?> archiveAssign(String id, String? selection) =>
+      channel.invokeMethod<String>('archiveAssign', {'id': id, 'selection': selection});
+  static Future<void> archiveDelete(String id) =>
+      channel.invokeMethod<void>('archiveDelete', id);
+  static Future<void> archiveDeleteAll() => channel.invokeMethod<void>('archiveDeleteAll');
+  static Future<bool> exportDataset(Map<String, Uint8List> entries) async =>
+      await channel.invokeMethod<bool>('exportDataset', entries) ?? false;
   static Future<Map<String, dynamic>> bleStatus() async =>
       await channel.invokeMapMethod<String, dynamic>('bleStatus') ?? {};
   static Future<void> bleScan() => channel.invokeMethod<void>('bleScan');

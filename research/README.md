@@ -55,3 +55,26 @@ Before confirmatory research, pre-register endpoints, recruitment and
 annotation protocol, account for device/person variability, use independent
 labeling, justify sample size, quantify uncertainty at participant level,
 and reserve a genuinely independent prospective test cohort.
+
+
+## V0.11: dataset ZIP e sorgenti cardiache
+
+Estrarre lo ZIP esportato dall'app in una cartella privata, conservando
+manifest.csv, quality.csv e sessions/. Controllare i codici partecipante:
+devono essere coerenti fra sessioni e dispositivi; non usare un ID di sessione
+come partecipante. Revisionare eventuali checkpoint parziali prima di
+includerli nel manifest. Il report quality.csv è descrittivo, non un criterio
+di qualità clinico.
+
+Il manifest supporta cardiac_origin=none, ble o health_connect. I manifest
+precedenti restano leggibili (origine HC se una sorgente è specificata).
+Per HC selezionare esplicitamente le sorgenti; per BLE lasciare heart_source
+e hrv_source vuoti. Le analisi cardiache sono eseguite separatamente per
+origine e su righe complete identiche all'interno di ogni confronto.
+HR BLE usa solo pacchetti recenti, non attraversa segmenti di connessione,
+esclude contatto scarso; RMSSD usa l'ultima stima valida e verifica i RR
+ricevuti e il supporto temporale causale. Il tempo BLE è ricezione,
+non tempo fisiologico. Nessuna interpolazione. I criteri sono esplorativi;
+non dimostrano validità clinica. Le annotazioni indipendenti restano
+l'unico target. Una sessione parziale viene segnalata nell'audit;
+l'inclusione è responsabilità del protocollo, non automatica in app.

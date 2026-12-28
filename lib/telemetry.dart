@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import 'profile.dart';
 import 'wearable.dart';
 import 'ble_packet.dart';
+import 'device_bridge.dart';
 
 const telemetryModes = ['observation', 'baseline'];
 const observationCodes = ['observed_discomfort', 'observed_no_discomfort', 'uncertain'];
@@ -35,13 +36,14 @@ class TelemetrySession {
   TelemetrySession({required this.id, required this.mode,
     required this.noiseThreshold, required this.motionThreshold,
     required this.activation, required this.recovery, this.wearableStartMs,
-    this.signalVersion = 'legacy-flutter-v1', this.bleEnabled = false});
+    this.signalVersion = 'legacy-flutter-v1', this.bleEnabled = false, this.participantId});
   static const maxDurationMs = 15 * 60 * 1000;
   static const maxRows = 3000;
   final String id, mode, signalVersion;
   final double noiseThreshold, motionThreshold;
   final int activation, recovery;
   final bool bleEnabled;
+  final String? participantId;
   List<BlePacket> _blePackets = const [];
   List<BlePacket> get blePackets => _blePackets;
   int? wearableStartMs;
@@ -131,6 +133,7 @@ class TelemetrySession {
     'recovery_s': recovery, 'rows': _rows.map((r) => r.toJson()).toList(),
     'wearable_start_ms': wearableStartMs,
     'wearable_points': wearablePoints.map((p) => p.toJson()).toList(),
+    'participant_id': participantId,
     'ble_enabled': bleEnabled,
     'ble_packets': _blePackets.map((p) => p.toJson()).toList(),
   };
@@ -147,7 +150,12 @@ class TelemetrySession {
         activation: j['activation_s'] as int, recovery: j['recovery_s'] as int,
         wearableStartMs: j['wearable_start_ms'] as int?,
         signalVersion: j['signal_version'] as String? ?? 'legacy-flutter-v1',
-        bleEnabled: j['ble_enabled'] as bool? ?? false);
+        bleEnabled: j['ble_enabled'] as bool? ?? false,
+        participantId: j['participant_id'] as String?);
+    if (session.participantId != null &&
+        !RegExp(r'^P-[0-9a-f]{12}$').hasMatch(session.participantId!)) {
+      throw const FormatException('Codice partecipante non valido');
+    }
     for (final item in j['rows'] as List) {
       final row = TelemetryRow.fromJson(Map<String, dynamic>.from(item as Map));
       if (!session._append(row)) throw const FormatException('Riga non valida');
@@ -202,9 +210,13 @@ class TelemetrySession {
 }
 
 class TelemetryStore {
+  // File backend remains for host-side unit tests only.
   TelemetryStore(ProfileStore profileStore)
-      : dir = Directory('${profileStore.dir.path}/telemetry-v1');
+      : dir = Directory('${profileStore.dir.path}/telemetry-v1'), _native = false;
+  TelemetryStore.android(ProfileStore profileStore)
+      : dir = Directory('${profileStore.dir.path}/telemetry-v1'), _native = true;
   final Directory dir;
+  final bool _native;
   static const maxSessions = 20;
   File _file(String id) => File('${dir.path}/$id.json');
 
@@ -214,9 +226,16 @@ class TelemetryStore {
     files.sort((a, b) => b.lastModifiedSync().compareTo(a.lastModifiedSync()));
     return files;
   }
-  Future<int> count() async => (await _files()).length;
+  Future<int> count() async => _native ? await DeviceBridge.archiveCount() : (await _files()).length;
   Future<List<TelemetrySession>> list() async {
     final sessions = <TelemetrySession>[];
+    if (_native) {
+      for (final id in await DeviceBridge.archiveIds()) {
+        sessions.add(TelemetrySession.fromJson(Map<String, dynamic>.from(
+            jsonDecode(await DeviceBridge.archiveRead(id)) as Map)));
+      }
+      return sessions;
+    }
     for (final file in await _files()) {
       sessions.add(TelemetrySession.fromJson(Map<String, dynamic>.from(
           jsonDecode(await file.readAsString()) as Map)));
@@ -224,6 +243,10 @@ class TelemetryStore {
     return sessions;
   }
   Future<void> save(TelemetrySession session) async {
+    if (_native) {
+      await DeviceBridge.archiveWearable(jsonEncode(session.toJson()));
+      return;
+    }
     await dir.create(recursive: true);
     final file = _file(session.id);
     if (!await file.exists() && await count() >= maxSessions) {
@@ -233,12 +256,22 @@ class TelemetryStore {
     await tmp.writeAsString(jsonEncode(session.toJson()), flush: true);
     await tmp.rename(file.path);
   }
+  Future<String?> assign(String id, String? selection) =>
+      DeviceBridge.archiveAssign(id, selection);
   Future<void> delete(String id) async {
+    if (_native) {
+      await DeviceBridge.archiveDelete(id);
+      return;
+    }
     if (id.length != 16 || !RegExp(r'^[0-9a-f]+$').hasMatch(id)) throw ArgumentError('id');
     final file = _file(id);
     if (await file.exists()) await file.delete();
   }
   Future<void> deleteAll() async {
+    if (_native) {
+      await DeviceBridge.archiveDeleteAll();
+      return;
+    }
     if (await dir.exists()) await dir.delete(recursive: true);
   }
 }

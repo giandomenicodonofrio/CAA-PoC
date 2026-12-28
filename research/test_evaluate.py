@@ -5,7 +5,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from evaluate import build_examples, evaluate_pair, features_at, run, ENV, HR
+from evaluate import build_examples, evaluate_pair, features_at, ble_features_at, read_manifest, run, ENV, HR
 
 
 class EvaluationTests(unittest.TestCase):
@@ -21,6 +21,42 @@ class EvaluationTests(unittest.TestCase):
         self.assertEqual(f["noise_pcm"], 40)
         self.assertEqual(f["heart_rate_bpm"], 75)
         self.assertTrue(np.isnan(f["hrv_rmssd_ms"]))
+
+    def test_ble_causal_receipt_and_segment_gate(self):
+        rows = [dict(kind="ble", elapsed_ms=t, ble_bpm=70, ble_contact="detected",
+                     ble_segment=1, ble_rmssd_ms=np.nan, ble_rmssd_count=np.nan,
+                     ble_rmssd_span_ms=np.nan, ble_rr_ticks="1024")
+                for t in (8000, 9000, 11000)]
+        rows[-1]["ble_bpm"] = 200
+        f = ble_features_at(pd.DataFrame(rows), 10000)
+        self.assertEqual(f["heart_rate_bpm"], 70)
+        rows[1]["ble_segment"] = 2
+        self.assertTrue(np.isnan(ble_features_at(pd.DataFrame(rows), 10000)["heart_rate_bpm"]))
+        rows[1]["ble_segment"] = 1
+        rows[1]["ble_contact"] = "poor"
+        self.assertTrue(np.isnan(ble_features_at(pd.DataFrame(rows), 10000)["heart_rate_bpm"]))
+
+    def test_ble_rmssd_recomputed_from_causal_rr_support(self):
+        rows = [dict(kind="ble", elapsed_ms=t, ble_bpm=60, ble_contact="detected",
+                     ble_segment=1, ble_rmssd_ms=np.nan, ble_rmssd_count=np.nan,
+                     ble_rmssd_span_ms=np.nan, ble_rr_ticks="1024")
+                for t in range(15000, 60001, 1000)]
+        rows[-1].update(ble_rmssd_ms=0, ble_rmssd_count=46, ble_rmssd_span_ms=45000)
+        self.assertEqual(ble_features_at(pd.DataFrame(rows), 60000)["hrv_rmssd_ms"], 0)
+        rows[-1]["ble_rmssd_ms"] = 40
+        self.assertTrue(np.isnan(ble_features_at(pd.DataFrame(rows), 60000)["hrv_rmssd_ms"]))
+        rows[-1]["ble_rmssd_ms"] = 0
+        rows[5]["ble_contact"] = "poor"
+        self.assertTrue(np.isnan(ble_features_at(pd.DataFrame(rows), 60000)["hrv_rmssd_ms"]))
+
+    def test_manifest_origin_explicit_and_backward_compatible(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "manifest.csv"
+            path.write_text("file,participant_id,heart_source,hrv_source\ns.csv,P1,a,\n")
+            self.assertEqual(read_manifest(path).cardiac_origin.iloc[0], "health_connect")
+            path.write_text("file,participant_id,heart_source,hrv_source,cardiac_origin\ns.csv,P1,a,,ble\n")
+            with self.assertRaises(ValueError):
+                read_manifest(path)
 
     def test_same_complete_cases_and_held_out_groups(self):
         rows = []

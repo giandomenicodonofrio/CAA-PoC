@@ -1,15 +1,13 @@
 package com.giandomenicodonofrio.aac_adaptive_poc
 
-import android.util.AtomicFile
 import org.json.JSONArray
 import org.json.JSONObject
-import java.io.File
 import java.util.UUID
 import kotlin.math.abs
 
 internal class SensorySession(
     val mode: String, val engine: SensoryEngine,
-    val started: Long, private var anchor: Long?, private val dir: File,
+    val started: Long, private var anchor: Long?, private val archive: TelemetryArchive,
     val captureBle: Boolean = false
 ) {
     val id = UUID.randomUUID().toString().replace("-", "").take(16)
@@ -89,15 +87,6 @@ internal class SensorySession(
             .put("activation_s", engine.activationMs / 1000).put("recovery_s", engine.recoveryMs / 1000)
             .put("wearable_start_ms", anchor ?: JSONObject.NULL).put("wearable_points", JSONArray())
             .put("rows", copy).put("ble_enabled", captureBle).put("ble_packets", blePackets)
-        check(dir.exists() || dir.mkdirs()) { "Archive unavailable" }
-        val atomic = AtomicFile(File(dir, "$id.json"))
-        val stream = atomic.startWrite()
-        try {
-            stream.write(data.toString().toByteArray(Charsets.UTF_8))
-            atomic.finishWrite(stream)
-        } catch (e: Exception) {
-            atomic.failWrite(stream)
-            throw e
-        }
+        archive.checkpoint(data)
     }
 }

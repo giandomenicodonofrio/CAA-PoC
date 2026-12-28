@@ -234,7 +234,7 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
     }
     setState(() { _recordingStarting = true; _recordingStatus = ''; });
     try {
-      if (await TelemetryStore(store).count() >= TelemetryStore.maxSessions) {
+      if (await TelemetryStore.android(store).count() >= TelemetryStore.maxSessions) {
         if (mounted) {
           setState(() => _recordingStatus = 'Archivio pieno: esporta e cancella una sessione.');
         }
@@ -261,7 +261,7 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
     await _refreshService();
     if (!mounted || _recording != null) return;
     await Navigator.of(context).push<void>(MaterialPageRoute(
-      builder: (_) => TelemetryScreen(store: TelemetryStore(store)),
+      builder: (_) => TelemetryScreen(store: TelemetryStore.android(store)),
     ));
   }
 

@@ -28,10 +28,78 @@ def read_manifest(path):
         raise ValueError("Manifest columns missing or manifest empty")
     if (manifest.participant_id.str.strip() == "").any():
         raise ValueError("Participant ID mandatory; do not substitute session IDs")
+    if "cardiac_origin" not in manifest:
+        manifest["cardiac_origin"] = np.where(
+            (manifest.heart_source != "") | (manifest.hrv_source != ""),
+            "health_connect", "none")
+    if not manifest.cardiac_origin.isin(["none", "health_connect", "ble"]).all():
+        raise ValueError("Invalid cardiac_origin")
+    if ((manifest.cardiac_origin != "health_connect") &
+        ((manifest.heart_source != "") | (manifest.hrv_source != ""))).any():
+        raise ValueError("Select Health Connect sources only for cardiac_origin=health_connect")
     return manifest
 
 
-def features_at(frame, t, heart_source, hrv_source):
+BLE_COLS = {"ble_bpm", "ble_contact", "ble_segment", "ble_rmssd_ms",
+            "ble_rmssd_count", "ble_rmssd_span_ms", "ble_rr_ticks"}
+
+
+def ble_features_at(frame, t):
+    """Receipt-time, causal windows. Never combine reconnect segments."""
+    out = {"heart_rate_bpm": np.nan, "hrv_rmssd_ms": np.nan}
+    if not BLE_COLS.issubset(frame.columns) or t < 10000:
+        return out
+    # Keep poor/invalid packets in the quality gate. Dropping them first
+    # would hide a gap or permit an older good packet to masquerade as fresh.
+    window = frame[(frame.kind == "ble") &
+                   (frame.elapsed_ms > t - 10000) &
+                   (frame.elapsed_ms <= t)].sort_values("elapsed_ms")
+    if window.empty or t - window.elapsed_ms.iloc[-1] > 5000:
+        return out
+    seg = pd.to_numeric(window.ble_segment, errors="coerce")
+    bpm = pd.to_numeric(window.ble_bpm, errors="coerce")
+    if (seg.isna().any() or (seg <= 0).any() or seg.nunique() != 1 or
+            not window.ble_contact.isin(["unknown", "detected"]).all() or
+            not bpm.between(1, 300).all()):
+        return out
+    vals = window.assign(bpm=bpm).groupby("elapsed_ms").bpm.median()
+    if len(vals) >= 2:
+        out["heart_rate_bpm"] = float(vals.median())
+    # RMSSD must be from the latest packet (no carry-forward across a reset).
+    # Its entire receipt-time support must be inside the preceding 60 seconds.
+    if t >= 60000 and window.elapsed_ms.iloc[-1] - window.elapsed_ms.iloc[0] <= 10000:
+        latest = window.iloc[-1]
+        r, n, span = (pd.to_numeric(latest[k], errors="coerce") for k in
+                      ["ble_rmssd_ms", "ble_rmssd_count", "ble_rmssd_span_ms"])
+        if (np.isfinite(r) and 0 <= r <= 2250 and np.isfinite(n) and
+                30 <= n <= 19200 and np.isfinite(span) and 45000 <= span <= 60000 and
+                latest.elapsed_ms - span >= t - 60000):
+            support = frame[(frame.kind == "ble") &
+                            (frame.elapsed_ms >= latest.elapsed_ms - span) &
+                            (frame.elapsed_ms <= latest.elapsed_ms)].sort_values("elapsed_ms")
+            segments = pd.to_numeric(support.ble_segment, errors="coerce")
+            if (not support.empty and segments.notna().all() and
+                    (segments == seg.iloc[-1]).all() and
+                    support.ble_contact.isin(["unknown", "detected"]).all() and
+                    pd.to_numeric(support.ble_bpm, errors="coerce").between(1, 300).all() and
+                    support.elapsed_ms.iloc[0] <= latest.elapsed_ms - span + 1000 and
+                    support.elapsed_ms.diff().dropna().le(5000).all()):
+                # Recompute the exported estimate's technical gates from raw
+                # RR ticks; do not trust a derived column alone.
+                try:
+                    rr = [int(x) * 1000 / 1024
+                          for value in support.ble_rr_ticks
+                          for x in str(value).split("|")]
+                except (ValueError, TypeError):
+                    rr = []
+                if (len(rr) == n and all(250 <= x <= 2500 for x in rr) and
+                        40000 <= sum(rr) <= 65000 and
+                        abs(float(np.sqrt(np.mean(np.diff(rr) ** 2))) - r) <= .002):
+                    out["hrv_rmssd_ms"] = float(r)
+    return out
+
+
+def features_at(frame, t, heart_source, hrv_source, cardiac_origin="health_connect"):
     result = {}
     window = frame[(frame.elapsed_ms > t - 10000) & (frame.elapsed_ms <= t)]
     samples = window[window.kind == "sample"]
@@ -41,6 +109,10 @@ def features_at(frame, t, heart_source, hrv_source):
     for name in ENV:
         vals = pd.to_numeric(samples[name], errors="coerce").replace([np.inf, -np.inf], np.nan).dropna()
         result[name] = float(vals.median()) if len(vals) >= 7 else np.nan
+    if cardiac_origin == "ble":
+        return {**result, **ble_features_at(frame, t)}
+    if cardiac_origin == "none":
+        return {**result, "heart_rate_bpm": np.nan, "hrv_rmssd_ms": np.nan}
     # Sparse wearable measurements: use measured timestamps only. One source
     # selected in the manifest, no mixing or carrying values across windows.
     for name, source, horizon, minimum in [
@@ -100,15 +172,18 @@ def build_examples(manifest_path):
             if t < 10000 or t - last < 60000 or len(group) != 1:
                 continue
             row = group.iloc[0]
-            values = features_at(frame, t, item.heart_source, item.hrv_source)
+            values = features_at(frame, t, item.heart_source, item.hrv_source, item.cardiac_origin)
             examples.append({"participant_id": item.participant_id, "session_id": sid,
-                             "elapsed_ms": t, "label": LABELS[row.event_code], **values})
+                             "elapsed_ms": t, "label": LABELS[row.event_code],
+                             "cardiac_origin": item.cardiac_origin, **values})
             last = t
             accepted += 1
         audit.append({"session_id": sid, "status": "observation",
-                      "eligible_annotations": len(labels), "accepted_annotations": accepted})
+                      "eligible_annotations": len(labels), "accepted_annotations": accepted,
+                      "cardiac_origin": item.cardiac_origin,
+                      "partial": bool((frame.event_code == "interrupted_checkpoint").any())})
     return pd.DataFrame(examples, columns=["participant_id", "session_id", "elapsed_ms",
-                                           "label", *ENV, *HR, *HRV]), audit
+                                           "label", "cardiac_origin", *ENV, *HR, *HRV]), audit
 
 
 def evaluate_pair(data, feature_sets):
@@ -171,9 +246,15 @@ def run(manifest, output):
               "comparisons": {}}
     all_predictions = []
     for key, feature_sets in comparisons.items():
-        stats, pred = evaluate_pair(data, feature_sets)
-        report["comparisons"][key] = stats
-        all_predictions.extend({"comparison": key, **p} for p in pred)
+        if key == "environment":
+            subsets = [(key, data)]
+        else:
+            subsets = [(key + "_" + origin, data[data.cardiac_origin == origin])
+                       for origin in ("health_connect", "ble")]
+        for comparison, subset in subsets:
+            stats, pred = evaluate_pair(subset, feature_sets)
+            report["comparisons"][comparison] = stats
+            all_predictions.extend({"comparison": comparison, **p} for p in pred)
     pd.DataFrame(all_predictions, columns=["comparison", "model", "participant_id",
         "session_id", "elapsed_ms", "label", "probability"]).to_csv(output / "predictions.csv", index=False)
     (output / "report.json").write_text(json.dumps(report, indent=2, allow_nan=False), encoding="utf-8")

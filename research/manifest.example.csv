@@ -1,3 +1,2 @@
-file,participant_id,heart_source,hrv_source
-session-a.csv,P001,com.example.watch,com.example.watch
-session-b.csv,P002,,
+file,participant_id,heart_source,hrv_source,cardiac_origin
+sessions/example.csv,P001,,,ble

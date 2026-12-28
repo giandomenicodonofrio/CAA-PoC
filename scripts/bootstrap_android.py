@@ -117,7 +117,7 @@ activity = android / "app/src/main/kotlin/com/giandomenicodonofrio/aac_adaptive_
 activity.parent.mkdir(parents=True, exist_ok=True)
 for name in ("MainActivity.kt", "HealthBridge.kt", "PermissionsRationaleActivity.kt",
              "SensoryEngine.kt", "SensorySession.kt", "SensoryService.kt",
-             "HeartRateMeasurement.kt", "BleHeartClient.kt"):
+             "HeartRateMeasurement.kt", "BleHeartClient.kt", "TelemetryArchive.kt"):
     shutil.copyfile(ROOT / "android_native" / name, activity.parent / name)
 test_dir = android / "app/src/test/kotlin/com/giandomenicodonofrio/aac_adaptive_poc"
 test_dir.mkdir(parents=True, exist_ok=True)
