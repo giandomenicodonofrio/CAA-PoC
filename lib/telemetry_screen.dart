@@ -42,11 +42,13 @@ class _TelemetryScreenState extends State<TelemetryScreen> {
         });
       }
     } catch (_) {
-      if (mounted) setState(() {
-        _readable = false;
-        _sessions = [];
-        _status = 'Archivio non leggibile o migrazione interrotta. I dati originali non vengono eliminati in caso di errore di migrazione.';
-      });
+      if (mounted) {
+        setState(() {
+          _readable = false;
+          _sessions = [];
+          _status = 'Archivio non leggibile o migrazione interrotta. I dati originali non vengono eliminati in caso di errore di migrazione.';
+        });
+      }
     } finally {
       if (mounted) setState(() => _busy = false);
     }
