@@ -55,6 +55,9 @@ jobs:
           fi
       - name: Build debug APK (bounded network retry)
         run: python3 scripts/build_android.py
+      - name: Native sensory engine unit tests
+        working-directory: android
+        run: bash ./gradlew :app:testDebugUnitTest --no-daemon
       - name: Verify APK signature and package
         run: |
           "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose build/app/outputs/flutter-apk/app-debug.apk

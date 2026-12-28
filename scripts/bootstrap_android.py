@@ -101,10 +101,18 @@ if "androidx.health.connect:connect-client" not in source:
         source += '\n dependencies {\n    implementation("androidx.health.connect:connect-client:1.1.0")\n    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")\n}\n'
     else:
         source += '\n dependencies {\n    implementation "androidx.health.connect:connect-client:1.1.0"\n    implementation "org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1"\n}\n'
+if "junit:junit:4.13.2" not in source:
+    if gradle.suffix == ".kts":
+        source += '\n dependencies {\n    testImplementation("junit:junit:4.13.2")\n}\n'
+    else:
+        source += '\n dependencies {\n    testImplementation "junit:junit:4.13.2"\n}\n'
 gradle.write_text(source, encoding="utf-8")
 activity = android / "app/src/main/kotlin/com/giandomenicodonofrio/aac_adaptive_poc/MainActivity.kt"
 activity.parent.mkdir(parents=True, exist_ok=True)
 for name in ("MainActivity.kt", "HealthBridge.kt", "PermissionsRationaleActivity.kt",
              "SensoryEngine.kt", "SensorySession.kt", "SensoryService.kt"):
     shutil.copyfile(ROOT / "android_native" / name, activity.parent / name)
+test_dir = android / "app/src/test/kotlin/com/giandomenicodonofrio/aac_adaptive_poc"
+test_dir.mkdir(parents=True, exist_ok=True)
+shutil.copyfile(ROOT / "android_native/tests/SensoryEngineTest.kt", test_dir / "SensoryEngineTest.kt")
 print("Android scaffold ready. Run flutter pub get, then flutter run.")

@@ -328,7 +328,7 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
     });
     if (!_ttsReady) return;
     try {
-      if (_monitoring) await DeviceBridge.sensorySpeech(true);
+      await DeviceBridge.sensorySpeech(true);
       await _tts.stop();
       if (!mounted || id != _speechId || !_foreground) return;
       final result = await _tts.speak(phrase);
@@ -391,6 +391,9 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
       }
     } finally {
       _polling = false;
+      if (mounted && _foreground && epoch != _pollEpoch) {
+        unawaited(_refreshService());
+      }
     }
   }
 
@@ -480,9 +483,10 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
   }
 
   Future<void> _stopSpeech() async {
+    final id = _speechId;
     try {
       await _tts.stop();
-      await _endNativeSpeech();
+      if (id == _speechId) await _endNativeSpeech();
     } catch (_) {
       // If stopping speech is not confirmed, native timeout is fail-closed.
     }

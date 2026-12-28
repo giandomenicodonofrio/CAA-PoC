@@ -290,8 +290,9 @@ class SensoryService : Service(), SensorEventListener {
 
     override fun onSensorChanged(event: SensorEvent) {
         if (!running || event.sensor.type != Sensor.TYPE_LINEAR_ACCELERATION) return
-        engine.updateMotion(motionMagnitude(event.values[0], event.values[1], event.values[2]),
-            SystemClock.elapsedRealtime())
+        val at = event.timestamp / 1000000L
+        if (SystemClock.elapsedRealtime() - at > 1000) return
+        engine.updateMotion(motionMagnitude(event.values[0], event.values[1], event.values[2]), at)
     }
 
     override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
