@@ -78,6 +78,39 @@ class TelemetryArchiveDeviceTest {
         try { assertEquals(0, finalArchive.count()) } finally { finalArchive.close() }
     }
 
+    @Test fun shadowModelAndReplayPersistAfterBaselineDeletion() = withDirectory { database, legacy ->
+        val archive = TelemetryArchive(database, legacy)
+        try {
+            val baseline = fixture(id, 70000).put("mode", "baseline")
+                .put("signal_version", "native-pcm-v1")
+            archive.checkpoint(baseline)
+            val participant = archive.assign(id, "new")!!
+            val model = archive.fitModel(id, participant, "environment")
+            val observation = fixture(second, 12000)
+                .put("signal_version", "native-pcm-v1").put("shadow_model", model.json())
+            val rows = observation.getJSONArray("rows")
+            val point = estimateShadow(model, 10000, readEnv(rows, 11), emptyList(), 11, 0)
+            assertEquals("reference", point.status)
+            observation.put("shadow_points", JSONArray().put(point.json()))
+            archive.checkpoint(observation)
+            archive.checkpoint(observation)
+            assertEquals(participant, archive.read(second).getString("participant_id"))
+            assertEquals(1, archive.read(second).getJSONArray("shadow_points").length())
+            assertEquals(0, archive.replay(second)["mismatches"])
+            archive.delete(id)
+            assertEquals(0, archive.replay(second)["mismatches"])
+            try {
+                archive.assign(second, null)
+                fail("Frozen participant assignment should be rejected")
+            } catch (_: IllegalStateException) {}
+        } finally { archive.close() }
+        val reopened = TelemetryArchive(database, legacy)
+        try {
+            assertEquals(1, reopened.count())
+            assertEquals(0, reopened.replay(second)["mismatches"])
+        } finally { reopened.close() }
+    }
+
     @Test fun invalidLegacyFileRollsBackAndKeepsOriginals() = withDirectory { database, legacy ->
         val valid = File(legacy, "$id.json")
         valid.writeText(fixture(id).toString())

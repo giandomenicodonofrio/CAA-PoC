@@ -220,11 +220,12 @@ class TelemetrySession {
         'shadow_score,shadow_status,shadow_reason,shadow_row_count,shadow_packet_count\r\n');
     final model = _shadowModel;
     void write(List<Object?> cells, {LiveShadowPoint? point, bool metadata = false}) {
-      final include = model != null && (point != null || metadata);
-      out.writeln([...cells,
-        include ? model.algorithm : '', include ? model.mode : '',
-        include ? model.baselineId : '', include ? model.encoded : '',
-        point?.vector(point.features) ?? '', point?.vector(point.deviations) ?? '',
+      final modelCells = model != null && (point != null || metadata)
+          ? [model.algorithm, model.mode, model.baselineId, model.encoded]
+          : ['', '', '', ''];
+      out.writeln([...cells, ...modelCells,
+        point == null ? '' : point.vector(point.features),
+        point == null ? '' : point.vector(point.deviations),
         point?.score ?? '', point?.status ?? '', point?.reason ?? '',
         point?.rowCount ?? '', point?.packetCount ?? '',
       ].join(','));

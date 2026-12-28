@@ -38,7 +38,9 @@ class TelemetryArchive(database: File, private val legacy: File) {
     init {
         try {
             db.setForeignKeyConstraintsEnabled(true)
-            db.execSQL("PRAGMA secure_delete=ON")
+            db.rawQuery("PRAGMA secure_delete=ON", null).use {
+                check(it.moveToFirst() && it.getInt(0) == 1) { "Unable to enable secure_delete" }
+            }
             check(db.version in 0..1) { "Unsupported archive version" }
             transaction {
                 db.execSQL("""CREATE TABLE IF NOT EXISTS sessions (
