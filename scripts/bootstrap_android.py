@@ -1,0 +1,45 @@
+"""Generate Flutter Android scaffold without touching authored Dart sources."""
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[1]
+android = ROOT / "android"
+flutter = shutil.which("flutter")
+if flutter is None:
+    raise SystemExit("Install Flutter and add flutter to PATH.")
+
+if not android.exists():
+    with tempfile.TemporaryDirectory() as tmp:
+        target = Path(tmp) / "aac_adaptive_poc"
+        subprocess.run(
+            [flutter, "create", "--platforms=android", "--org",
+             "com.giandomenicodonofrio", "--project-name", "aac_adaptive_poc",
+             "--no-pub", str(target)],
+            check=True,
+        )
+        shutil.copytree(target / "android", android)
+
+manifest = android / "app/src/main/AndroidManifest.xml"
+text = manifest.read_text(encoding="utf-8")
+if 'android.permission.RECORD_AUDIO' not in text:
+    text = text.replace("<application", '<uses-permission android:name="android.permission.RECORD_AUDIO" />\n    <application', 1)
+if 'android.intent.action.TTS_SERVICE' not in text:
+    tts = '<intent><action android:name="android.intent.action.TTS_SERVICE" /></intent>'
+    if "<queries>" in text:
+        text = text.replace("<queries>", "<queries>\n        " + tts, 1)
+    else:
+        text = text.replace("</manifest>", "<queries>" + tts + "</queries>\n</manifest>")
+text = re.sub(r'android:label="[^"]+"', 'android:label="Comunicatore"', text, count=1)
+manifest.write_text(text, encoding="utf-8")
+
+gradle = android / "app/build.gradle.kts"
+if not gradle.exists():
+    gradle = android / "app/build.gradle"
+source = gradle.read_text(encoding="utf-8")
+source = re.sub(r'minSdk\s*=\s*flutter\.minSdkVersion', 'minSdk = 24', source)
+source = re.sub(r'minSdkVersion\s+flutter\.minSdkVersion', 'minSdkVersion 24', source)
+gradle.write_text(source, encoding="utf-8")
+print("Android scaffold ready. Run flutter pub get, then flutter run.")

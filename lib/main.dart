@@ -1,0 +1,459 @@
+import 'dart:async';
+import 'dart:math';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_tts/flutter_tts.dart';
+import 'package:noise_meter/noise_meter.dart';
+import 'package:permission_handler/permission_handler.dart';
+import 'package:sensors_plus/sensors_plus.dart';
+
+import 'sensory_controller.dart';
+
+void main() => runApp(const AdaptiveApp());
+
+class AdaptiveApp extends StatelessWidget {
+  const AdaptiveApp({super.key});
+
+  @override
+  Widget build(BuildContext context) => MaterialApp(
+        debugShowCheckedModeBanner: false,
+        title: 'Comunicatore',
+        theme: ThemeData(
+          useMaterial3: true,
+          colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xff245e91)),
+          scaffoldBackgroundColor: const Color(0xfff5f7fa),
+        ),
+        home: const AdaptiveScreen(),
+      );
+}
+
+class Choice {
+  const Choice(this.label, this.speech, this.icon, this.color);
+  final String label, speech;
+  final IconData icon;
+  final Color color;
+}
+
+const choices = [
+  Choice('Acqua', 'Voglio bere acqua', Icons.water_drop, Color(0xff205e9d)),
+  Choice('Cibo', 'Ho fame', Icons.restaurant, Color(0xff9a4c10)),
+  Choice('Bagno', 'Devo andare in bagno', Icons.wc, Color(0xff176963)),
+  Choice('Giocare', 'Voglio giocare', Icons.toys, Color(0xff356b3f)),
+  Choice('Aiuto', 'Ho bisogno di aiuto', Icons.pan_tool, Color(0xff684493)),
+  Choice('Pausa', 'Ho bisogno di una pausa', Icons.pause_circle, Color(0xff805718)),
+];
+const quickChoices = [
+  Choice('Troppo rumore', 'C’è troppo rumore, mi dà fastidio',
+      Icons.volume_off, Color(0xff9a4c10)),
+  Choice('Voglio una pausa', 'Ho bisogno di una pausa',
+      Icons.pause_circle, Color(0xff805718)),
+];
+
+const helpMessage =
+    'Ho bisogno di una pausa. Per favore, abbassa la voce e aiutami a trovare un posto tranquillo.';
+
+class AdaptiveScreen extends StatefulWidget {
+  const AdaptiveScreen({super.key});
+
+  @override
+  State<AdaptiveScreen> createState() => _AdaptiveScreenState();
+}
+
+class _AdaptiveScreenState extends State<AdaptiveScreen>
+    with WidgetsBindingObserver {
+  final _tts = FlutterTts();
+  final _detector = SensoryController();
+  final _clock = Stopwatch()..start();
+  StreamSubscription<NoiseReading>? _noiseSub;
+  StreamSubscription<UserAccelerometerEvent>? _motionSub;
+  Timer? _timer;
+  bool _monitoring = false;
+  bool _starting = false;
+  bool _foreground = true;
+  bool _autoCompact = false;
+  bool _compact = false;
+  bool _help = false;
+  bool _diagnostics = false;
+  bool _ttsReady = false;
+  bool _speaking = false;
+  int _generation = 0;
+  int _speechId = 0;
+  String _phrase = '';
+  String _sensorStatus = 'Sensori disattivati';
+  String _voiceStatus = 'Inizializzazione voce…';
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    unawaited(_initVoice());
+  }
+
+  Future<void> _initVoice() async {
+    try {
+      final result = await _tts.setLanguage('it-IT');
+      await _tts.setSpeechRate(0.45);
+      await _tts.setPitch(1.0);
+      await _tts.awaitSpeakCompletion(true);
+      if (!mounted) return;
+      setState(() {
+        _ttsReady = result == 1 || result == true;
+        _voiceStatus = _ttsReady
+            ? 'Voce italiana disponibile'
+            : 'Voce italiana non disponibile: verifica il motore TTS Android';
+      });
+    } catch (_) {
+      if (mounted) setState(() => _voiceStatus = 'Voce non disponibile');
+    }
+  }
+
+  Future<void> _speak(String phrase) async {
+    final id = ++_speechId;
+    setState(() {
+      _phrase = phrase;
+      _speaking = _ttsReady;
+    });
+    _detector.clearNoise();
+    if (!_ttsReady) return;
+    try {
+      await _tts.stop();
+      if (!mounted || id != _speechId || !_foreground) return;
+      final result = await _tts.speak(phrase);
+      if (result != 1 && mounted && id == _speechId) {
+        setState(() => _voiceStatus = 'Riproduzione vocale non riuscita');
+      }
+    } catch (_) {
+      if (mounted && id == _speechId) {
+        setState(() => _voiceStatus = 'Riproduzione vocale non riuscita');
+      }
+    } finally {
+      if (mounted && id == _speechId) {
+        _detector.clearNoise();
+        setState(() => _speaking = false);
+      }
+    }
+  }
+
+  Future<void> _startMonitoring() async {
+    if (_starting || _monitoring || !_foreground) return;
+    final generation = ++_generation;
+    setState(() {
+      _starting = true;
+      _sensorStatus = 'Avvio sensori…';
+    });
+    bool microphone = false;
+    try {
+      microphone = (await Permission.microphone.request()).isGranted;
+    } catch (_) {
+      microphone = false;
+    }
+    if (!mounted || generation != _generation || !_foreground) return;
+    _detector.reset();
+    setState(() {
+      _monitoring = true;
+      _starting = false;
+      _sensorStatus = microphone
+          ? 'Monitoraggio sperimentale attivo'
+          : 'Microfono non autorizzato; solo movimento';
+    });
+    if (microphone) {
+      try {
+        _noiseSub = NoiseMeter().noise.listen(
+          (reading) {
+            if (_monitoring && generation == _generation && !_speaking) {
+              _detector.updateNoise(reading.meanDecibel, _clock.elapsed);
+            }
+          },
+          onError: (Object error) {
+            if (!mounted || generation != _generation) return;
+            _detector.clearNoise();
+            setState(() => _sensorStatus = 'Microfono non disponibile');
+          },
+          cancelOnError: true,
+        );
+      } catch (_) {
+        _detector.clearNoise();
+        setState(() => _sensorStatus = 'Microfono non disponibile');
+      }
+    }
+    try {
+      _motionSub = userAccelerometerEventStream(
+        samplingPeriod: const Duration(milliseconds: 100),
+      ).listen(
+        (event) {
+          if (_monitoring && generation == _generation) {
+            final magnitude = sqrt(
+                event.x * event.x + event.y * event.y + event.z * event.z);
+            _detector.updateMovement(magnitude, _clock.elapsed);
+          }
+        },
+        onError: (Object error) {
+          if (!mounted || generation != _generation) return;
+          _detector.clearMovement();
+          setState(() => _sensorStatus = 'Accelerometro non disponibile');
+        },
+        cancelOnError: true,
+      );
+    } catch (_) {
+      setState(() => _sensorStatus = 'Accelerometro non disponibile');
+    }
+    _timer = Timer.periodic(const Duration(milliseconds: 200), (_) {
+      if (!mounted || !_monitoring) return;
+      final previous = _detector.state;
+      _detector.tick(_clock.elapsed);
+      if (_detector.state != previous && _autoCompact && !_help) {
+        _compact = _detector.state == SensoryState.alert;
+      }
+      if (_diagnostics || previous != _detector.state) setState(() {});
+    });
+  }
+
+  void _stopMonitoring({bool notify = true}) {
+    ++_generation;
+    _timer?.cancel();
+    final noise = _noiseSub;
+    final motion = _motionSub;
+    _noiseSub = null;
+    _motionSub = null;
+    if (noise != null) unawaited(noise.cancel());
+    if (motion != null) unawaited(motion.cancel());
+    _detector.reset();
+    _monitoring = false;
+    _starting = false;
+    _sensorStatus = 'Sensori disattivati';
+    if (notify && mounted) setState(() {});
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    _foreground = state == AppLifecycleState.resumed;
+    // The Android permission dialog can temporarily mark the app inactive.
+    if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.hidden ||
+        state == AppLifecycleState.detached) {
+      _stopMonitoring();
+      ++_speechId;
+      _speaking = false;
+      unawaited(_tts.stop());
+    }
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _stopMonitoring(notify: false);
+    ++_speechId;
+    unawaited(_tts.stop());
+    super.dispose();
+  }
+
+  void _openHelp() => setState(() => _help = true);
+
+  Future<void> _settings() async {
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      builder: (context) => StatefulBuilder(
+        builder: (context, refresh) => SafeArea(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text('Impostazioni sperimentali',
+                    style: Theme.of(context).textTheme.titleLarge),
+                const Text('I segnali non misurano lo stress. Il microfono '
+                    'viene usato solo in primo piano e non salva registrazioni.'),
+                SwitchListTile(
+                  title: const Text('Monitoraggio rumore e movimento'),
+                  value: _monitoring || _starting,
+                  onChanged: (value) async {
+                    if (value) {
+                      await _startMonitoring();
+                    } else {
+                      _stopMonitoring();
+                    }
+                    if (context.mounted) refresh(() {});
+                  },
+                ),
+                SwitchListTile(
+                  title: const Text('Semplificazione automatica'),
+                  subtitle: const Text('Opzionale; tutte le parole restano accessibili'),
+                  value: _autoCompact,
+                  onChanged: (value) {
+                    setState(() => _autoCompact = value);
+                    refresh(() {});
+                  },
+                ),
+                SwitchListTile(
+                  title: const Text('Mostra diagnostica'),
+                  value: _diagnostics,
+                  onChanged: (value) {
+                    setState(() => _diagnostics = value);
+                    refresh(() {});
+                  },
+                ),
+                Text(_sensorStatus),
+                Text(_voiceStatus),
+                TextButton(
+                  onPressed: () async {
+                    await _initVoice();
+                    if (context.mounted) refresh(() {});
+                  },
+                  child: const Text('Riprova voce italiana'),
+                ),
+                FilledButton(
+                  onPressed: () => Navigator.pop(context),
+                  child: const Text('Chiudi'),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final alert = _monitoring && _detector.state == SensoryState.alert;
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('Comunicatore'),
+        actions: [
+          IconButton(
+            tooltip: 'Impostazioni',
+            onPressed: _settings,
+            icon: const Icon(Icons.settings_outlined),
+          ),
+        ],
+      ),
+      body: SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (_diagnostics)
+                Text('PCM: ${_detector.noise?.toStringAsFixed(1) ?? "—"} '
+                    '| Movimento: ${_detector.movement?.toStringAsFixed(1) ?? "—"} m/s²\n'
+                    '$_sensorStatus'),
+              if (!_help)
+                Row(
+                  children: [
+                    Expanded(
+                      child: OutlinedButton(
+                        onPressed: () => setState(() => _compact = !_compact),
+                        child: Text(_compact ? 'Tutte le parole' : 'Poche parole'),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: OutlinedButton(
+                        onPressed: _openHelp,
+                        child: const Text('Parla per me'),
+                      ),
+                    ),
+                  ],
+                ),
+              if (alert && !_help)
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 4),
+                  child: TextButton(
+                    onPressed: () => setState(() => _compact = true),
+                    child: const Text('Segnale intenso · mostra opzioni rapide'),
+                  ),
+                ),
+              const SizedBox(height: 8),
+              Expanded(
+                child: _help
+                    ? _helpCard()
+                    : _board(_compact ? quickChoices : choices),
+              ),
+              if (_phrase.isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.only(top: 8),
+                  child: Text(_phrase,
+                      textAlign: TextAlign.center,
+                      style: Theme.of(context).textTheme.titleMedium),
+                ),
+              if (!_ttsReady)
+                Text(_voiceStatus, textAlign: TextAlign.center),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _board(List<Choice> items) => GridView.builder(
+        itemCount: items.length,
+        gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+          crossAxisCount: items.length == 2 ? 1 : 2,
+          crossAxisSpacing: 12,
+          mainAxisSpacing: 12,
+          mainAxisExtent: items.length == 2 ? 144 : 136,
+        ),
+        itemBuilder: (context, index) {
+          final item = items[index];
+          return FilledButton(
+            style: FilledButton.styleFrom(
+              backgroundColor: item.color,
+              foregroundColor: Colors.white,
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+            ),
+            onPressed: () => _speak(item.speech),
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Icon(item.icon, size: 44),
+                const SizedBox(height: 8),
+                Flexible(
+                  child: Text(item.label,
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(fontSize: 21, fontWeight: FontWeight.w600)),
+                ),
+              ],
+            ),
+          );
+        },
+      );
+
+  Widget _helpCard() => SingleChildScrollView(
+        child: Card(
+          color: const Color(0xff263746),
+          child: Padding(
+            padding: const EdgeInsets.all(24),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                const Icon(Icons.pan_tool_alt, color: Colors.white, size: 64),
+                const SizedBox(height: 16),
+                const Text('Ho bisogno di una pausa',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(color: Colors.white, fontSize: 30,
+                        fontWeight: FontWeight.bold)),
+                const SizedBox(height: 16),
+                const Text(helpMessage, textAlign: TextAlign.center,
+                    style: TextStyle(color: Colors.white, fontSize: 22)),
+                const SizedBox(height: 24),
+                FilledButton(
+                  onPressed: () => _speak(helpMessage),
+                  child: const Text('Riproduci messaggio'),
+                ),
+                const SizedBox(height: 8),
+                OutlinedButton(
+                  style: OutlinedButton.styleFrom(foregroundColor: Colors.white,
+                      side: const BorderSide(color: Colors.white)),
+                  onPressed: () => setState(() {
+                    _help = false;
+                    _compact = false;
+                  }),
+                  child: const Text('Tutte le parole'),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+}
