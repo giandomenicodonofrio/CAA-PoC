@@ -169,3 +169,14 @@ reali, nessun modello distribuito, nessuna validazione clinica.
   installazione, apertura e riapertura dello stesso APK su emulatore API 35.
   Non è un test completo dei sensori o delle funzionalità hardware.
 - Checklist di accettazione su dispositivo in docs/qa-v0.8.md.
+
+
+### CI: Maven Central HTTP 429
+
+La build Android usa la cache persistente Gradle (separata dalla cache Pub)
+e un solo workflow attivo per branch. In caso di HTTP 429 nel log di
+compilazione, lo script scripts/build_android.py attende 120 secondi e
+consente un solo nuovo tentativo esterno a Flutter. Gli errori di compilazione
+senza 429 falliscono subito. La cache non elimina il rate limit del provider:
+se persiste, ripetere manualmente la build dopo la cessazione del blocco.
+Non sono aggiunti mirror o modifiche alle versioni Kotlin/Gradle.
