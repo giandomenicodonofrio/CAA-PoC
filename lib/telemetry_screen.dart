@@ -100,9 +100,10 @@ class _SessionDetails extends StatefulWidget {
   State<_SessionDetails> createState() => _SessionDetailsState();
 }
 class _SessionDetailsState extends State<_SessionDetails> {
-  bool _busy = false;
+  bool _busy = false, _healthBusy = false;
   String _status = '';
   Future<void> _export() async {
+    if (_busy || _healthBusy) return;
     setState(() => _busy = true);
     try {
       final saved = await DeviceBridge.exportCsv(widget.session.csv());
@@ -139,7 +140,7 @@ class _SessionDetailsState extends State<_SessionDetails> {
   @override
   Widget build(BuildContext context) {
     final s = widget.session;
-    return PopScope(canPop: !_busy, child: Scaffold(
+    return PopScope(canPop: !_busy && !_healthBusy, child: Scaffold(
       appBar: AppBar(title: const Text('Dettaglio sessione')),
       body: ListView(padding: const EdgeInsets.all(16), children: [
         Text(s.mode == 'baseline' ? 'Calibrazione tecnica' : 'Osservazione',
@@ -160,14 +161,14 @@ class _SessionDetailsState extends State<_SessionDetails> {
         for (final r in s.rows.where((r) => r.kind == 'annotation' || r.kind == 'review'))
           ListTile(title: Text(r.code), subtitle: Text('${(r.ms / 1000).toStringAsFixed(1)} s')),
         if (s.mode == 'observation')
-          OutlinedButton.icon(onPressed: _busy ? null : () => Navigator.of(context).push<void>(
+          OutlinedButton.icon(onPressed: _busy || _healthBusy ? null : () => Navigator.of(context).push<void>(
               MaterialPageRoute(builder: (_) => ShadowScreen(session: s, baselines: widget.baselines))),
               icon: const Icon(Icons.analytics_outlined), label: const Text('Analisi shadow')),
-        HealthPanel(session: s, store: widget.store, onChanged: () {
-          if (mounted) setState(() {});
-        }),
+        AbsorbPointer(absorbing: _busy, child: HealthPanel(session: s, store: widget.store,
+            onBusy: (busy) { if (mounted) setState(() => _healthBusy = busy); },
+            onChanged: () { if (mounted) setState(() {}); })),
         const Divider(),
-        FilledButton.icon(onPressed: _busy ? null : _export, icon: const Icon(Icons.download),
+        FilledButton.icon(onPressed: _busy || _healthBusy ? null : _export, icon: const Icon(Icons.download),
             label: const Text('Esporta CSV')),
         const Text('CSV non cifrato: salva solo in una destinazione fidata.'),
         Text(_status),

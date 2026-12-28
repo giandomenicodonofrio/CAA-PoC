@@ -4,6 +4,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+from android_toolchain import apply as pin_android_toolchain
 
 ROOT = Path(__file__).resolve().parents[1]
 android = ROOT / "android"
@@ -21,6 +22,8 @@ if not android.exists():
             check=True,
         )
         shutil.copytree(target / "android", android)
+
+pin_android_toolchain(android)
 
 manifest = android / "app/src/main/AndroidManifest.xml"
 text = manifest.read_text(encoding="utf-8")

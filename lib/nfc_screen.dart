@@ -23,7 +23,7 @@ class _NfcScreenState extends State<NfcScreen> with WidgetsBindingObserver {
   String _message = '';
   final _clock = Stopwatch()..start();
   Duration _lastAt = Duration.zero;
-  bool _ready = false, _busy = false;
+  bool _ready = false, _busy = false, _starting = false, _foreground = true;
   int _epoch = 0;
 
   @override
@@ -48,7 +48,7 @@ class _NfcScreenState extends State<NfcScreen> with WidgetsBindingObserver {
       });
     } catch (_) {
       if (mounted) {
-        setState(() => _status = 'NFC non disponibile');
+        setState(() { _ready = false; _status = 'NFC non disponibile'; });
       }
     }
   }
@@ -64,9 +64,16 @@ class _NfcScreenState extends State<NfcScreen> with WidgetsBindingObserver {
   }
 
   Future<void> _start(String mode) async {
-    if (_busy || !_ready) return;
-    await _stop();
+    if (_busy || _starting || !_ready || !_foreground) return;
+    setState(() => _starting = true);
+    final stop = _stop();
+    final stoppedEpoch = _epoch;
+    await stop;
     if (!mounted) return;
+    if (!_foreground || _epoch != stoppedEpoch) {
+      setState(() => _starting = false);
+      return;
+    }
     final epoch = ++_epoch;
     setState(() {
       _pendingUid = null;
@@ -83,16 +90,20 @@ class _NfcScreenState extends State<NfcScreen> with WidgetsBindingObserver {
           _message = 'Impossibile avviare NFC';
         });
       }
+    } finally {
+      if (mounted) setState(() => _starting = false);
     }
   }
 
   Future<void> _event(MethodCall call) async {
-    if (call.method != 'tag' || !mounted || _mode == 'off') return;
+    if (call.method != 'tag' || !mounted || !_foreground || _mode == 'off') return;
     final uid = call.arguments;
     if (uid is! String || !RegExp(r'^(?:[0-9A-F]{2}){1,32}$').hasMatch(uid)) return;
     if (_mode == 'bind') {
-      await _stop();
-      if (!mounted) return;
+      final stop = _stop();
+      final epoch = _epoch;
+      await stop;
+      if (!mounted || !_foreground || epoch != _epoch) return;
       setState(() {
         _pendingUid = uid;
         _message = _profile.tags.containsKey(uid)
@@ -136,9 +147,13 @@ class _NfcScreenState extends State<NfcScreen> with WidgetsBindingObserver {
     if (state == AppLifecycleState.paused ||
         state == AppLifecycleState.hidden ||
         state == AppLifecycleState.detached) {
+      _foreground = false;
       unawaited(_stop());
     }
-    if (state == AppLifecycleState.resumed) unawaited(_check());
+    if (state == AppLifecycleState.resumed) {
+      _foreground = true;
+      unawaited(_check());
+    }
   }
 
   @override
@@ -158,7 +173,7 @@ class _NfcScreenState extends State<NfcScreen> with WidgetsBindingObserver {
         Text(_status),
         TextButton(onPressed: _busy ? null : _check, child: const Text('Verifica NFC')),
         FilledButton.icon(
-          onPressed: !_ready || _busy || _mode != 'off' ? null : () => _start('speak'),
+          onPressed: !_ready || _busy || _starting || _mode != 'off' ? null : () => _start('speak'),
           icon: const Icon(Icons.contactless), label: const Text('Attiva comunicazione NFC')),
         if (_mode != 'off')
           OutlinedButton(onPressed: _stop, child: const Text('Ferma lettura')),
@@ -176,10 +191,10 @@ class _NfcScreenState extends State<NfcScreen> with WidgetsBindingObserver {
           decoration: const InputDecoration(labelText: 'Parola da associare'),
           items: _profile.words.map((word) => DropdownMenuItem(
               value: word.id, child: Text(word.label))).toList(),
-          onChanged: _busy || _mode != 'off' ? null : (value) => setState(() {
+          onChanged: _busy || _starting || _mode != 'off' ? null : (value) => setState(() {
             _wordId = value; _pendingUid = null;
           })),
-        OutlinedButton(onPressed: !_ready || _busy || _wordId == null ||
+        OutlinedButton(onPressed: !_ready || _busy || _starting || _wordId == null ||
             _mode != 'off' ? null : () => _start('bind'),
             child: const Text('Leggi tessera da associare')),
         if (_pendingUid != null && _wordId != null)

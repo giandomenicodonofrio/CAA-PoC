@@ -5,10 +5,11 @@ import 'wearable.dart';
 
 class HealthPanel extends StatefulWidget {
   const HealthPanel({super.key, required this.session, required this.store,
-      required this.onChanged});
+      required this.onChanged, required this.onBusy});
   final TelemetrySession session;
   final TelemetryStore store;
   final VoidCallback onChanged;
+  final ValueChanged<bool> onBusy;
   @override
   State<HealthPanel> createState() => _HealthPanelState();
 }
@@ -19,6 +20,7 @@ class _HealthPanelState extends State<HealthPanel> {
   Future<void> _run(String action) async {
     if (_busy) return;
     setState(() => _busy = true);
+    widget.onBusy(true);
     try {
       if (action == 'clear') {
         final s = widget.session;
@@ -101,7 +103,10 @@ class _HealthPanelState extends State<HealthPanel> {
         setState(() => _status = 'Operazione non riuscita. Controlla permessi, provider e finestra temporale.');
       }
     } finally {
-      if (mounted) setState(() => _busy = false);
+      if (mounted) {
+        setState(() => _busy = false);
+        widget.onBusy(false);
+      }
     }
   }
 

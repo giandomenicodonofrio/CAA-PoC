@@ -30,6 +30,14 @@ class AdaptiveApp extends StatelessWidget {
           useMaterial3: true,
           colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xff245e91)),
           scaffoldBackgroundColor: const Color(0xfff5f7fa),
+          appBarTheme: const AppBarTheme(backgroundColor: Color(0xfff5f7fa),
+              foregroundColor: Color(0xff172c43), elevation: 0),
+          filledButtonTheme: FilledButtonThemeData(
+              style: FilledButton.styleFrom(minimumSize: const Size(48, 48))),
+          outlinedButtonTheme: OutlinedButtonThemeData(
+              style: OutlinedButton.styleFrom(minimumSize: const Size(48, 48))),
+          textButtonTheme: TextButtonThemeData(
+              style: TextButton.styleFrom(minimumSize: const Size(48, 48))),
         ),
         home: const AdaptiveScreen(),
       );
@@ -306,6 +314,7 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
         tooltip: 'Annota osservazione',
         icon: const Icon(Icons.edit_note),
         onSelected: (value) => setState(() {
+          if (!identical(_recording, s)) return;
           if (observationCodes.contains(value)) {
             s.annotate(_recordingMs, value);
           } else {
@@ -367,6 +376,7 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
   }
 
   Future<void> _speak(String phrase) async {
+    if (!mounted || !_foreground) return;
     final id = ++_speechId;
     setState(() {
       _phrase = phrase;
@@ -531,6 +541,49 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
 
   void _openHelp() => setState(() => _help = true);
 
+  Future<void> _stopVoiceFromUi() async {
+    ++_speechId;
+    setState(() => _speaking = false);
+    _detector.clearNoise();
+    await _stopSpeech();
+  }
+
+  Future<void> _showFullPhrase() => showDialog<void>(
+    context: context,
+    builder: (context) => AlertDialog(
+      title: const Text('Messaggio'),
+      content: SingleChildScrollView(child: SelectableText(_phrase)),
+      actions: [TextButton(onPressed: () => Navigator.pop(context),
+          child: const Text('Chiudi'))],
+    ),
+  );
+
+  Widget _messageBar() => SafeArea(
+    top: false,
+    child: Material(
+      color: Colors.white,
+      elevation: 3,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+        child: Row(children: [
+          Expanded(child: Semantics(liveRegion: true, child: InkWell(
+            onTap: _showFullPhrase,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 8),
+              child: Text(_phrase, maxLines: 2, overflow: TextOverflow.ellipsis,
+                style: const TextStyle(fontWeight: FontWeight.w600)),
+            ),
+          ))),
+          IconButton(tooltip: 'Ripeti messaggio', onPressed: () => _speak(_phrase),
+              icon: const Icon(Icons.volume_up_outlined)),
+          if (_speaking)
+            IconButton(tooltip: 'Ferma voce', onPressed: _stopVoiceFromUi,
+                icon: const Icon(Icons.stop_circle_outlined)),
+        ]),
+      ),
+    ),
+  );
+
   Future<void> _settings() async {
     await showModalBottomSheet<void>(
       context: context,
@@ -599,13 +652,14 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
   @override
   Widget build(BuildContext context) {
     final alert = _monitoring && _detector.state == SensoryState.alert;
+    final navigating = !_recordingStarting && !_starting;
     return Scaffold(
       appBar: AppBar(
         title: const Text('Comunicatore'),
         actions: [
           PopupMenuButton<String>(
             tooltip: 'Strumenti',
-            enabled: _store != null,
+            enabled: _store != null && navigating,
             onSelected: (value) {
               if (value == 'record') {
                 _startRecording();
@@ -627,140 +681,124 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
           ),
           IconButton(
             tooltip: 'Profilo e vocabolario',
-            onPressed: _store == null ? null : _editProfile,
+            onPressed: _store == null || !navigating ? null : _editProfile,
             icon: const Icon(Icons.edit_note),
           ),
           IconButton(
             tooltip: 'Impostazioni',
-            onPressed: _settings,
+            onPressed: navigating ? _settings : null,
             icon: const Icon(Icons.settings_outlined),
           ),
         ],
       ),
+      bottomNavigationBar: _phrase.isEmpty ? null : _messageBar(),
       body: SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              if (_recording != null || _recordingSaving || _recordingStatus.isNotEmpty)
-                _recordingBar(),
-              if (_diagnostics)
-                Text('PCM: ${_detector.noise?.toStringAsFixed(1) ?? "—"} '
-                    '| Movimento: ${_detector.movement?.toStringAsFixed(1) ?? "—"} m/s²\n'
-                    '$_sensorStatus'),
-              if (!_help)
-                Row(
-                  children: [
-                    Expanded(
-                      child: OutlinedButton(
-                        onPressed: () => setState(() => _compact = !_compact),
-                        child: Text(_compact ? 'Tutte le parole' : 'Poche parole'),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: OutlinedButton(
-                        onPressed: _openHelp,
-                        child: const Text('Parla per me'),
-                      ),
-                    ),
+        child: LayoutBuilder(builder: (context, constraints) {
+          final scale = MediaQuery.textScalerOf(context).scale(1);
+          final singleColumn = constraints.maxWidth < 300 || scale > 1.5;
+          return CustomScrollView(
+            key: ValueKey(_help ? 'help' : _compact ? 'compact' : 'board'),
+            slivers: [
+              SliverPadding(
+                padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+                sliver: SliverToBoxAdapter(child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                    if (_recording != null || _recordingSaving || _recordingStatus.isNotEmpty)
+                      _recordingBar(),
+                    if (!_ttsReady)
+                      Text(_voiceStatus, style: Theme.of(context).textTheme.bodySmall),
+                    if (_profileStatus.isNotEmpty)
+                      Text(_profileStatus, style: Theme.of(context).textTheme.bodySmall),
+                    if (_diagnostics)
+                      Text('PCM: ${_detector.noise?.toStringAsFixed(1) ?? "—"} '
+                          '| Movimento: ${_detector.movement?.toStringAsFixed(1) ?? "—"} m/s²\n'
+                          '$_sensorStatus'),
+                    if (!_help) ...[
+                      Text(_compact ? 'Opzioni rapide' : 'Cosa vuoi comunicare?',
+                          style: Theme.of(context).textTheme.headlineSmall?.copyWith(
+                            fontWeight: FontWeight.w600)),
+                      const SizedBox(height: 8),
+                      Wrap(spacing: 8, runSpacing: 4, children: [
+                        OutlinedButton(onPressed: () => setState(() => _compact = !_compact),
+                            child: Text(_compact ? 'Tutte le parole' : 'Poche parole')),
+                        OutlinedButton(onPressed: _openHelp, child: const Text('Parla per me')),
+                        FilledButton.icon(onPressed: navigating ? _openComposer : null,
+                            icon: const Icon(Icons.chat_bubble_outline),
+                            label: const Text('Componi frase')),
+                      ]),
+                      const SizedBox(height: 4),
+                      Row(children: [
+                        Expanded(child: OutlinedButton(onPressed: () => _speak('Sì'),
+                            child: const Text('Sì'))),
+                        const SizedBox(width: 8),
+                        Expanded(child: OutlinedButton(onPressed: () => _speak('No'),
+                            child: const Text('No'))),
+                      ]),
+                    ],
+                    if (alert && !_help)
+                      TextButton(onPressed: () => setState(() => _compact = true),
+                          child: const Text('Segnale intenso · mostra opzioni rapide')),
                   ],
-                ),
-              if (!_help)
-                Row(children: [
-                  Expanded(child: OutlinedButton.icon(
-                    onPressed: _openComposer,
-                    icon: const Icon(Icons.chat_bubble_outline),
-                    label: const Text('Componi frase'),
-                  )),
-                  const SizedBox(width: 8),
-                  OutlinedButton(onPressed: () => _speak('Sì'), child: const Text('Sì')),
-                  const SizedBox(width: 4),
-                  OutlinedButton(onPressed: () => _speak('No'), child: const Text('No')),
-                ]),
-              if (alert && !_help)
-                Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 4),
-                  child: TextButton(
-                    onPressed: () => setState(() => _compact = true),
-                    child: const Text('Segnale intenso · mostra opzioni rapide'),
-                  ),
-                ),
-              const SizedBox(height: 8),
-              Expanded(
-                child: _help
-                    ? _helpCard()
-                    : _board(_compact ? quickChoices : _personalChoices),
+                )),
               ),
-              if (_phrase.isNotEmpty)
-                Padding(
-                  padding: const EdgeInsets.only(top: 8),
-                  child: Text(_phrase,
-                      textAlign: TextAlign.center,
-                      style: Theme.of(context).textTheme.titleMedium),
+              if (_help)
+                SliverPadding(padding: const EdgeInsets.symmetric(horizontal: 16),
+                    sliver: SliverToBoxAdapter(child: _helpCard()))
+              else
+                SliverPadding(
+                  padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
+                  sliver: _board(_compact ? quickChoices : _personalChoices,
+                      _compact || singleColumn ? 1 : 2, scale),
                 ),
-              if (!_ttsReady)
-                Text(_voiceStatus, textAlign: TextAlign.center),
-              if (_profileStatus.isNotEmpty)
-                Text(_profileStatus, textAlign: TextAlign.center,
-                    style: const TextStyle(fontSize: 12)),
               if (!_compact && !_help && _profile.words.any((w) => w.picture != null))
-                const Text(arasaacCredit, textAlign: TextAlign.center,
-                    style: TextStyle(fontSize: 10)),
+                const SliverPadding(padding: EdgeInsets.all(12),
+                  sliver: SliverToBoxAdapter(child: Text(arasaacCredit, textAlign: TextAlign.center,
+                      style: TextStyle(fontSize: 10)))),
             ],
-          ),
-        ),
+          );
+        }),
       ),
     );
   }
 
-  Widget _board(List<Choice> items) => GridView.builder(
-        itemCount: items.length,
-        gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-          crossAxisCount: _compact ? 1 : 2,
-          crossAxisSpacing: 12,
-          mainAxisSpacing: 12,
-          mainAxisExtent: _compact ? 144 : 136,
+  Widget _board(List<Choice> items, int columns, double scale) => SliverGrid(
+    gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+      crossAxisCount: columns, crossAxisSpacing: 12, mainAxisSpacing: 12,
+      mainAxisExtent: 118 + 44 * max(1.0, scale),
+    ),
+    delegate: SliverChildBuilderDelegate((context, index) {
+      final item = items[index];
+      return FilledButton(
+        key: ValueKey('board-$index'),
+        style: FilledButton.styleFrom(
+          backgroundColor: Colors.white,
+          foregroundColor: const Color(0xff172c43),
+          side: BorderSide(color: item.color, width: 1.5),
+          padding: const EdgeInsets.all(10),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
         ),
-        itemBuilder: (context, index) {
-          final item = items[index];
-          return FilledButton(
-            style: FilledButton.styleFrom(
-              backgroundColor: item.color,
-              foregroundColor: Colors.white,
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-            ),
-            onPressed: () => _speak(item.speech),
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                if (item.picture != null && _store != null)
-                  Container(
-                    width: 64, height: 64,
-                    padding: const EdgeInsets.all(4),
-                    decoration: BoxDecoration(color: Colors.white,
-                        borderRadius: BorderRadius.circular(10)),
-                    child: Image.file(_store!.image(item.picture!), fit: BoxFit.contain,
-                        errorBuilder: (_, __, ___) =>
-                            Icon(item.icon, color: item.color, size: 44)),
-                  )
-                else
-                  Icon(item.icon, size: 44),
-                const SizedBox(height: 8),
-                Flexible(
-                  child: Text(item.label,
-                      textAlign: TextAlign.center,
-                      style: const TextStyle(fontSize: 21, fontWeight: FontWeight.w600)),
-                ),
-              ],
-            ),
-          );
-        },
+        onPressed: () => _speak(item.speech),
+        child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
+          ExcludeSemantics(child: Container(
+            width: 64, height: 64,
+            padding: const EdgeInsets.all(5),
+            decoration: BoxDecoration(color: item.color.withValues(alpha: .09),
+                borderRadius: BorderRadius.circular(16)),
+            child: item.picture != null && _store != null
+                ? Image.file(_store!.image(item.picture!), fit: BoxFit.contain,
+                    errorBuilder: (_, __, ___) => Icon(item.icon, color: item.color, size: 44))
+                : Icon(item.icon, color: item.color, size: 44),
+          )),
+          const SizedBox(height: 8),
+          Flexible(child: Text(item.label, textAlign: TextAlign.center,
+            maxLines: 3, overflow: TextOverflow.ellipsis,
+            style: const TextStyle(fontSize: 21, fontWeight: FontWeight.w600))),
+        ]),
       );
+    }, childCount: items.length),
+  );
 
-  Widget _helpCard() => SingleChildScrollView(
-        child: Card(
+  Widget _helpCard() => Card(
           color: const Color(0xff263746),
           child: Padding(
             padding: const EdgeInsets.all(24),
@@ -794,6 +832,5 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
               ],
             ),
           ),
-        ),
       );
 }

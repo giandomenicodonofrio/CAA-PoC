@@ -150,3 +150,22 @@ rumore, movimento, HR, HRV e fusione su annotazioni indipendenti, con
 leave-one-participant-out, robust scaling train-only e complete case
 comparabili. Vedere research/README.md. Nessun addestramento effettuato su dati
 reali, nessun modello distribuito, nessuna validazione clinica.
+
+
+## Versione 0.8.0 — Stabilizzazione e accessibilità
+
+- Toolchain Android aggiornata per Health Connect 1.1.0: compile SDK 36,
+  AGP 8.10.1, Gradle 8.11.1, Kotlin 2.2.20 e NDK 27.0.12077973.
+  Flutter resta 3.32.8, Java 17, minSdk 26. Il patcher verifica i campi
+  del template e ha test dedicati.
+- Home e compositore scrollabili, schede ad alto contrasto con icone,
+  ordine stabile, layout a una colonna con caratteri grandi o schermo molto
+  stretto. Messaggio visibile anche senza TTS, ripetizione e arresto della voce
+  nella home; controlli del compositore sempre disponibili nella barra inferiore.
+- Protezioni aggiuntive per lettura NFC durante transizioni e background,
+  annotazioni dopo stop, navigazione durante avvio sensori e operazioni
+  Health Connect concorrenti con export.
+- CI: test unitari/widget, firma APK verificata, smoke test automatico
+  installazione, apertura e riapertura dello stesso APK su emulatore API 35.
+  Non è un test completo dei sensori o delle funzionalità hardware.
+- Checklist di accettazione su dispositivo in docs/qa-v0.8.md.
