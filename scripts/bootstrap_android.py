@@ -112,6 +112,15 @@ if "junit:junit:4.13.2" not in source:
         source += '\n dependencies {\n    testImplementation("junit:junit:4.13.2")\n}\n'
     else:
         source += '\n dependencies {\n    testImplementation "junit:junit:4.13.2"\n}\n'
+if "androidx.test:runner:" not in source:
+    if gradle.suffix == ".kts":
+        source += '\n dependencies {\n    androidTestImplementation("androidx.test:runner:1.6.2")\n    androidTestImplementation("androidx.test.ext:junit:1.2.1")\n}\n'
+    else:
+        source += '\n dependencies {\n    androidTestImplementation "androidx.test:runner:1.6.2"\n    androidTestImplementation "androidx.test.ext:junit:1.2.1"\n}\n'
+if "testInstrumentationRunner" not in source:
+    runner = ('testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"'
+              if gradle.suffix == ".kts" else 'testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"')
+    source = source.replace("defaultConfig {", "defaultConfig {\n        " + runner, 1)
 gradle.write_text(source, encoding="utf-8")
 activity = android / "app/src/main/kotlin/com/giandomenicodonofrio/aac_adaptive_poc/MainActivity.kt"
 activity.parent.mkdir(parents=True, exist_ok=True)
@@ -123,4 +132,8 @@ test_dir = android / "app/src/test/kotlin/com/giandomenicodonofrio/aac_adaptive_
 test_dir.mkdir(parents=True, exist_ok=True)
 for name in ("SensoryEngineTest.kt", "HeartRateMeasurementTest.kt"):
     shutil.copyfile(ROOT / "android_native/tests" / name, test_dir / name)
+instrumentation_dir = android / "app/src/androidTest/kotlin/com/giandomenicodonofrio/aac_adaptive_poc"
+instrumentation_dir.mkdir(parents=True, exist_ok=True)
+shutil.copyfile(ROOT / "android_native/tests/TelemetryArchiveDeviceTest.kt",
+                instrumentation_dir / "TelemetryArchiveDeviceTest.kt")
 print("Android scaffold ready. Run flutter pub get, then flutter run.")

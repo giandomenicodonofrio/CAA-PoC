@@ -15,7 +15,7 @@ import java.util.UUID
  * appends only new stream rows and replaces its previous end marker atomically.
  * The JSON representation remains the stable bridge/migration format.
  */
-internal class TelemetryArchive(database: File, private val legacy: File) {
+class TelemetryArchive(database: File, private val legacy: File) {
     companion object {
         const val MAX_SESSIONS = 20
         private const val MAX_JSON_BYTES = 8 * 1024 * 1024
@@ -131,7 +131,7 @@ internal class TelemetryArchive(database: File, private val legacy: File) {
         require(data.getDouble("noise_threshold") in 40.0..100.0)
         require(data.getDouble("motion_threshold") in 1.0..20.0)
         require(data.getInt("activation_s") in 1..10 && data.getInt("recovery_s") in 3..30)
-        val rows = array(data, "rows")
+        val rows = data.getJSONArray("rows")
         val duration = if (rows.length() == 0) 0L else rows.getJSONObject(rows.length() - 1).getLong("ms")
         require(duration in 0..900000)
         for (stream in streams) {
@@ -140,16 +140,42 @@ internal class TelemetryArchive(database: File, private val legacy: File) {
             var previous = -1L
             for (i in 0 until values.length()) {
                 val value = values.getJSONObject(i)
-                val at = if (stream == "wearable_points") value.getLong("elapsed_ms") else value.getLong("ms")
+                require(value.get("ms") is Int || value.get("ms") is Long)
+                val at = value.getLong("ms")
                 require(at in 0..duration)
                 if (stream != "wearable_points") require(at >= previous)
                 previous = at
                 if (stream == "rows") {
                     require(value.getString("kind") in listOf("sample", "transition", "annotation", "review", "end"))
-                    value.getString("state"); value.getString("code"); value.getBoolean("tts")
+                    require(value.get("state") is String && value.get("code") is String &&
+                        value.get("tts") is Boolean)
+                    for (field in listOf("noise", "motion")) {
+                        require(value.isNull(field) || value.get(field) is Number && value.getDouble(field).isFinite())
+                    }
+                    require(value.isNull("alert_id") || value.get("alert_id") is Int || value.get("alert_id") is Long)
                 } else if (stream == "ble_packets") {
                     require(data.optBoolean("ble_enabled") && value.getInt("segment") > 0)
-                    require(value.getJSONArray("rr_ticks").length() <= 64)
+                    require(value.getInt("bpm") in 0..65535)
+                    require(value.getString("contact") in listOf("unknown", "detected", "poor"))
+                    val rr = value.getJSONArray("rr_ticks")
+                    require(rr.length() <= 64)
+                    for (j in 0 until rr.length()) require(rr.get(j) is Int && rr.getInt(j) in 0..65535)
+                    if (value.isNull("rmssd_ms")) {
+                        require(value.isNull("rmssd_count") && value.isNull("rmssd_span_ms"))
+                    } else {
+                        require(value.getDouble("rmssd_ms") in 0.0..2250.0 &&
+                            value.getInt("bpm") in 1..300 && value.getString("contact") != "poor" &&
+                            rr.length() > 0 && value.getInt("rmssd_count") in 30..19200 &&
+                            value.getLong("rmssd_span_ms") in 45000L..60000L)
+                    }
+                    if (i > 0) require(value.getInt("segment") >= values.getJSONObject(i - 1).getInt("segment"))
+                } else {
+                    require(!data.isNull("wearable_start_ms"))
+                    require(value.getString("metric") in listOf("heart_rate_bpm", "hrv_rmssd_ms"))
+                    require(value.getDouble("value") > 0 && value.getDouble("value") <= 1000)
+                    require(value.getLong("age_at_read_ms") >= 0)
+                    val source = value.getString("source")
+                    require(source.length <= 200 && Regex("^[A-Za-z0-9_][A-Za-z0-9_.]*$").matches(source))
                 }
             }
         }
@@ -163,11 +189,19 @@ internal class TelemetryArchive(database: File, private val legacy: File) {
                 val value = values.getJSONObject(i)
                 s.clearBindings()
                 s.bindString(1, id); s.bindString(2, stream); s.bindLong(3, i.toLong())
-                s.bindLong(4, if (stream == "wearable_points") value.getLong("elapsed_ms") else value.getLong("ms"))
+                s.bindLong(4, value.getLong("ms"))
                 s.bindString(5, if (stream == "rows") value.getString("kind") else stream)
                 s.bindString(6, value.toString())
                 s.executeInsert()
             }
+        }
+    }
+
+    private fun metadataOf(data: JSONObject): JSONObject = JSONObject().apply {
+        val keys = data.keys()
+        while (keys.hasNext()) {
+            val key = keys.next()
+            if (key !in streams && key != "participant_id") put(key, data.get(key))
         }
     }
 
@@ -176,9 +210,7 @@ internal class TelemetryArchive(database: File, private val legacy: File) {
         val id = data.getString("id")
         val present = exists(id)
         if (!present) check(count() < MAX_SESSIONS) { "Archive full" }
-        val metadata = JSONObject(data.toString())
-        streams.forEach { metadata.remove(it) }
-        metadata.remove("participant_id")
+        val metadata = metadataOf(data)
         val fields = ContentValues().apply {
             put("mode", data.getString("mode")); put("duration_ms", duration)
             put("signal_version", data.optString("signal_version", "legacy-flutter-v1"))
@@ -236,9 +268,7 @@ internal class TelemetryArchive(database: File, private val legacy: File) {
         original.put("wearable_start_ms", input.opt("wearable_start_ms") ?: JSONObject.NULL)
         validate(original)
         check(values.length() == 0 || !original.isNull("wearable_start_ms"))
-        val metadata = JSONObject(original.toString())
-        streams.forEach { metadata.remove(it) }
-        metadata.remove("participant_id")
+        val metadata = metadataOf(original)
         db.update("sessions", ContentValues().apply { put("metadata", metadata.toString()) }, "id=?", arrayOf(id))
         db.delete("streams", "session_id=? AND stream='wearable_points'", arrayOf(id))
         insertStream(id, "wearable_points", values)

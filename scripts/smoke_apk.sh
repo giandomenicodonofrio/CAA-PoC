@@ -25,3 +25,11 @@ if grep -Fq "$PACKAGE" /tmp/caa-crash.txt; then
   exit 1
 fi
 echo "APK install, launch and relaunch smoke test passed."
+if [ "$#" -ge 2 ]; then
+  adb install -r "$2"
+  adb shell am instrument -w "$PACKAGE.test/androidx.test.runner.AndroidJUnitRunner" | tee /tmp/caa-archive-tests.txt
+  grep -Eq '^OK \(2 tests\)' /tmp/caa-archive-tests.txt
+  if grep -Eq 'FAILURES!!!|INSTRUMENTATION_FAILED|INSTRUMENTATION_ABORTED' /tmp/caa-archive-tests.txt; then
+    exit 1
+  fi
+fi

@@ -139,7 +139,7 @@ def build_examples(manifest_path):
     signal_versions = set()
     for item in read_manifest(manifest_path).itertuples(index=False):
         path = (manifest_path.parent / item.file).resolve()
-        frame = pd.read_csv(path, dtype={"session_id": str, "kind": str, "health_source": str})
+        frame = pd.read_csv(path, dtype={"session_id": str, "kind": str, "health_source": str, "ble_rr_ticks": str})
         if not REQUIRED.issubset(frame.columns) or frame.empty:
             raise ValueError(f"Bad CSV: {path.name}")
         ids = frame.session_id.dropna().unique()

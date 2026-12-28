@@ -58,6 +58,14 @@ jobs:
       - name: Native sensory engine unit tests
         working-directory: android
         run: bash ./gradlew :app:testDebugUnitTest --no-daemon
+      - name: Build archive instrumentation APK
+        working-directory: android
+        run: bash ./gradlew :app:assembleDebugAndroidTest --no-daemon
+      - uses: actions/upload-artifact@v4
+        with:
+          name: CAA-PoC-archive-instrumentation
+          path: build/app/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+          if-no-files-found: error
       - name: Verify APK signature and package
         run: |
           "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose build/app/outputs/flutter-apk/app-debug.apk
@@ -78,6 +86,10 @@ jobs:
         with:
           name: CAA-PoC-android-debug
           path: apk
+      - uses: actions/download-artifact@v4
+        with:
+          name: CAA-PoC-archive-instrumentation
+          path: test-apk
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -96,4 +108,4 @@ jobs:
           target: google_apis
           arch: x86_64
           disable-animations: true
-          script: bash scripts/smoke_apk.sh apk/app-debug.apk
+          script: bash scripts/smoke_apk.sh apk/app-debug.apk test-apk/app-debug-androidTest.apk
