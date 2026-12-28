@@ -8,11 +8,18 @@ import kotlin.math.abs
 internal class SensorySession(
     val mode: String, val engine: SensoryEngine,
     val started: Long, private var anchor: Long?, private val archive: TelemetryArchive,
-    val captureBle: Boolean = false
+    val captureBle: Boolean = false,
+    val shadowModel: ShadowModel? = null
 ) {
     val id = UUID.randomUUID().toString().replace("-", "").take(16)
     private val rows = JSONArray()
     private val blePackets = JSONArray()
+    private val shadowPoints = JSONArray()
+    private val envSamples = mutableListOf<EnvSample>()
+    private val cardiacSamples = mutableListOf<CardiacSample>()
+    private var lastShadowMs = 5000L
+    var latestShadow: ShadowEstimate? = null
+        private set
     private var lastBleMs = -1L
 
     fun cardiac(at: Long, segment: Int, packet: HeartPacket, rmssd: Rmssd?) {
@@ -26,6 +33,8 @@ internal class SensorySession(
             .put("rmssd_ms", rmssd?.value ?: JSONObject.NULL)
             .put("rmssd_count", rmssd?.count ?: JSONObject.NULL)
             .put("rmssd_span_ms", rmssd?.spanMs ?: JSONObject.NULL))
+        if (shadowModel != null) cardiacSamples.add(CardiacSample(ms, segment, packet.bpm,
+            packet.contact, rmssd?.value, rmssd?.count, rmssd?.spanMs))
     }
     private var lastSample = -1000L
     private var lastMs = 0L
@@ -51,6 +60,14 @@ internal class SensorySession(
         add(ms, row(ms, "sample", engine.state, noise = if (tts) null else engine.noise,
             motion = engine.motion, tts = tts))
         lastSample = ms
+        val model = shadowModel ?: return
+        envSamples.add(EnvSample(ms, if (tts) null else engine.noise, engine.motion, tts))
+        if (ms - lastShadowMs >= 5000) {
+            lastShadowMs = ms
+            val point = estimateShadow(model, ms, envSamples, cardiacSamples, rows.length(), blePackets.length())
+            latestShadow = point
+            shadowPoints.put(point.json())
+        }
     }
 
     fun transition(now: Long) {
@@ -87,6 +104,9 @@ internal class SensorySession(
             .put("activation_s", engine.activationMs / 1000).put("recovery_s", engine.recoveryMs / 1000)
             .put("wearable_start_ms", anchor ?: JSONObject.NULL).put("wearable_points", JSONArray())
             .put("rows", copy).put("ble_enabled", captureBle).put("ble_packets", blePackets)
+        if (shadowModel != null) {
+            data.put("shadow_model", shadowModel.json()).put("shadow_points", shadowPoints)
+        }
         archive.checkpoint(data)
     }
 }

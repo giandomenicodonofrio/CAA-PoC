@@ -78,3 +78,16 @@ non tempo fisiologico. Nessuna interpolazione. I criteri sono esplorativi;
 non dimostrano validità clinica. Le annotazioni indipendenti restano
 l'unico target. Una sessione parziale viene segnalata nell'audit;
 l'inclusione è responsabilità del protocollo, non automatica in app.
+
+
+### V0.12: shadow live
+
+CSV schema 4 include kind=shadow, con modello congelato e prefissi delle
+misure disponibili alla stima. I vettori separati da | seguono l'ordine
+noise, motion, hr, rmssd; vuoto indica assenza. shadow_model_b64 è JSON
+codificato Base64 URL-safe, non cifrato. Il replay nativo usa la precisione
+dei dati in SQLite; i CSV ambientali e RMSSD sono arrotondati a tre decimali,
+quindi non garantiscono parità numerica bit-per-bit. Non usare score o
+stato shadow come etichetta indipendente o per selezionare annotazioni.
+Il valutatore esistente ignora le righe shadow. Protocollo e validazione
+delle soglie rimangono il prossimo sviluppo.

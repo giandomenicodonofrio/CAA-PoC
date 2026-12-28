@@ -111,8 +111,8 @@ class SensoryService : Service(), SensorEventListener {
             check(active?.session == null && !pending) { "Stop the recording before opening the archive" }
         }
 
-        fun beginSession(mode: String) {
-            (active ?: error("Service not active")).begin(mode)
+        fun beginSession(mode: String, baseline: String? = null, participant: String? = null) {
+            (active ?: error("Service not active")).begin(mode, baseline, participant)
         }
 
         fun annotate(id: String, code: String) {
@@ -267,18 +267,24 @@ class SensoryService : Service(), SensorEventListener {
         reading = null
     }
 
-    private fun begin(mode: String) {
+    private fun begin(mode: String, baseline: String?, participant: String?) {
         check(running && session == null) { "Session already active or service stopped" }
-        require(mode in listOf("baseline", "observation", "wearable", "ble"))
-        if (mode == "ble") check(ble?.isReady == true) { "Connect the heart sensor first" }
+        require(mode in listOf("baseline", "observation", "wearable", "ble", "baseline_ble",
+            "environment", "environment_hr", "environment_hr_rmssd"))
+        val shadow = mode in listOf("environment", "environment_hr", "environment_hr_rmssd")
+        val capture = mode in listOf("ble", "baseline_ble", "environment_hr", "environment_hr_rmssd")
+        if (capture) check(ble?.isReady == true) { "Connect the heart sensor first" }
         ble?.stopScan()
         val archive = TelemetryArchive.of(this)
         check(archive.count() < TelemetryArchive.MAX_SESSIONS) { "Archive full" }
+        val model = if (shadow) archive.fitModel(baseline ?: error("Select baseline"),
+            participant ?: error("Select participant"), mode) else null
         val now = SystemClock.elapsedRealtime()
         ble?.resetWindow(now)
         engine.reset()
-        val candidate = SensorySession(if (mode == "wearable" || mode == "ble") "observation" else mode, engine, now,
-            if (mode == "wearable") System.currentTimeMillis() else null, archive, mode == "ble")
+        val candidate = SensorySession(if (mode == "baseline" || mode == "baseline_ble") "baseline" else "observation",
+            engine, now, if (mode == "wearable") System.currentTimeMillis() else null,
+            archive, capture, model)
         candidate.save(now, System.currentTimeMillis(), "interrupted_checkpoint")
         session = candidate
         lastCheckpoint = now
@@ -333,7 +339,8 @@ class SensoryService : Service(), SensorEventListener {
             "state" to engine.state, "noise" to engine.noise, "motion" to engine.motion,
             "motion_available" to motionAvailable,
             "recording_id" to s?.id, "mode" to s?.mode, "elapsed_ms" to (s?.elapsed(now) ?: 0),
-            "can_review" to (s?.canReview ?: false), "recording_status" to lastSessionStatus)
+            "can_review" to (s?.canReview ?: false), "recording_status" to lastSessionStatus,
+            "shadow_mode" to s?.shadowModel?.mode, "shadow_point" to s?.latestShadow?.bridge())
     }
 
     override fun onSensorChanged(event: SensorEvent) {

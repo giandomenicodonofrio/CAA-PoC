@@ -2,6 +2,12 @@ import 'package:flutter/services.dart';
 
 class DeviceBridge {
   static const channel = MethodChannel('caa/device');
+  static Future<void> shadowSession(String mode, String baseline, String participant) =>
+      channel.invokeMethod<void>('shadowSession', {
+        'mode': mode, 'baseline': baseline, 'participant': participant,
+      });
+  static Future<Map<String, dynamic>> archiveReplay(String id) async =>
+      await channel.invokeMapMethod<String, dynamic>('archiveReplay', id) ?? {};
   static Future<int> archiveCount() async =>
       await channel.invokeMethod<int>('archiveCount') ?? 0;
   static Future<List<String>> archiveIds() async =>

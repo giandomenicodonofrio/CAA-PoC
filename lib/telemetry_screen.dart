@@ -6,6 +6,7 @@ import 'health_panel.dart';
 import 'shadow_screen.dart';
 import 'ble_packet.dart';
 import 'session_quality.dart';
+import 'live_shadow.dart';
 
 class TelemetryScreen extends StatefulWidget {
   const TelemetryScreen({super.key, required this.store});
@@ -192,9 +193,10 @@ class _TelemetryScreenState extends State<TelemetryScreen> {
             onSelected: (value) {
               if (value == 'assign') { _assign(s); } else { _delete(s.id); }
             },
-            itemBuilder: (_) => const [
-              PopupMenuItem(value: 'assign', child: Text('Assegna partecipante')),
-              PopupMenuItem(value: 'delete', child: Text('Cancella sessione')),
+            itemBuilder: (_) => [
+              if (s.shadowModel == null)
+                const PopupMenuItem(value: 'assign', child: Text('Assegna partecipante')),
+              const PopupMenuItem(value: 'delete', child: Text('Cancella sessione')),
             ],
           ),
         ),
@@ -267,6 +269,45 @@ class _SessionDetailsState extends State<_SessionDetails> {
     ]),
   ));
 
+  Future<void> _replayLive() async {
+    if (_busy || _healthBusy) return;
+    setState(() => _busy = true);
+    try {
+      final r = await DeviceBridge.archiveReplay(widget.session.id);
+      if (mounted) {
+        setState(() => _status = 'Replay: ${r["points"]} stime, '
+            '${r["evaluated"]} valutabili, ${r["mismatches"]} discrepanze');
+      }
+    } catch (_) {
+      if (mounted) setState(() => _status = 'Replay non riuscito');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Widget _liveShadowSummary(TelemetrySession s) {
+    final model = s.shadowModel!;
+    final points = s.shadowPoints;
+    final valid = points.where((p) => p.score != null).toList();
+    return Card(child: Padding(padding: const EdgeInsets.all(12), child: Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        const Text('Shadow live registrato', style: TextStyle(fontWeight: FontWeight.bold)),
+        Text(liveShadowModes[model.mode] ?? model.mode),
+        Text('Baseline: ${model.baselineId} · ${model.algorithm}'),
+        Text('Stime: ${points.length} · Valutabili: ${valid.length} · Astensioni: ${points.length - valid.length}'),
+        Text('Deviazioni tecniche: ${valid.where((p) => p.status == "deviation").length}'),
+        if (valid.isNotEmpty)
+          Text('Ultimo score valutabile: ${valid.last.score!.toStringAsFixed(2)}'),
+        for (final p in points.reversed.take(5))
+          Text('${(p.ms / 1000).toStringAsFixed(1)} s · ${p.label}'
+              '${p.score == null ? "" : " · ${p.score!.toStringAsFixed(2)}"}'),
+        const Text('Non è una probabilità di disagio. Baseline e configurazione congelate.'),
+        OutlinedButton(onPressed: _busy || _healthBusy ? null : _replayLive,
+            child: const Text('Verifica replay live')),
+      ],
+    )));
+  }
+
   Widget _bleSummary(List<BlePacket> packets) {
     final valid = packets.where((p) => p.validHeartRate).toList();
     final rmssd = packets.where((p) => p.rmssd != null).toList();
@@ -307,6 +348,7 @@ class _SessionDetailsState extends State<_SessionDetails> {
           const Text('Sessione parziale recuperata dall’ultimo checkpoint; fine non confermata.'),
         Text('Attivazione: ${s.activation} s · Recupero: ${s.recovery} s'),
         _metric(true), _metric(false),
+        if (s.shadowModel != null) _liveShadowSummary(s),
         if (s.bleEnabled) _bleSummary(s.blePackets),
         const Divider(),
         Text('Attivazioni: ${s.alertCount}'),

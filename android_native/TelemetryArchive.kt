@@ -21,8 +21,8 @@ class TelemetryArchive(database: File, private val legacy: File) {
         private const val MAX_JSON_BYTES = 8 * 1024 * 1024
         private val idPattern = Regex("^[0-9a-f]{16}$")
         private val participantPattern = Regex("^P-[0-9a-f]{12}$")
-        private val streams = listOf("rows", "ble_packets", "wearable_points")
-        private val limits = mapOf("rows" to 3000, "ble_packets" to 3000, "wearable_points" to 10000)
+        private val streams = listOf("rows", "ble_packets", "wearable_points", "shadow_points")
+        private val limits = mapOf("rows" to 3000, "ble_packets" to 3000, "wearable_points" to 10000, "shadow_points" to 180)
         private var instance: TelemetryArchive? = null
 
         fun of(context: Context): TelemetryArchive {
@@ -131,6 +131,10 @@ class TelemetryArchive(database: File, private val legacy: File) {
         require(data.getDouble("noise_threshold") in 40.0..100.0)
         require(data.getDouble("motion_threshold") in 1.0..20.0)
         require(data.getInt("activation_s") in 1..10 && data.getInt("recovery_s") in 3..30)
+        val model = if (data.isNull("shadow_model")) null else readShadowModel(data.getJSONObject("shadow_model"))
+        require(model == null || data.getString("mode") == "observation")
+        require(model == null || data.optString("signal_version") == "native-pcm-v1")
+        require(model == null || model.mode == "environment" || data.optBoolean("ble_enabled"))
         val rows = data.getJSONArray("rows")
         val duration = if (rows.length() == 0) 0L else rows.getJSONObject(rows.length() - 1).getLong("ms")
         require(duration in 0..900000)
@@ -169,6 +173,14 @@ class TelemetryArchive(database: File, private val legacy: File) {
                             value.getLong("rmssd_span_ms") in 45000L..60000L)
                     }
                     if (i > 0) require(value.getInt("segment") >= values.getJSONObject(i - 1).getInt("segment"))
+                } else if (stream == "shadow_points") {
+                    require(model != null)
+                    require(value.getString("status") in listOf("reference", "deviation", "abstain"))
+                    require(value.getInt("row_count") in 0 until rows.length())
+                    require(value.getInt("packet_count") in 0..array(data, "ble_packets").length())
+                    require(value.getJSONObject("features").length() <= 4 && value.getJSONObject("deviations").length() <= 4)
+                    require(value.isNull("score") || value.getDouble("score").isFinite() && value.getDouble("score") >= 0)
+                    require((value.getString("status") == "abstain") == value.isNull("score"))
                 } else {
                     require(!data.isNull("wearable_start_ms"))
                     require(value.getString("metric") in listOf("heart_rate_bpm", "hrv_rmssd_ms"))
@@ -220,6 +232,9 @@ class TelemetryArchive(database: File, private val legacy: File) {
             db.update("sessions", fields, "id=?", arrayOf(id))
         } else {
             fields.put("id", id)
+            if (!data.isNull("shadow_model")) {
+                fields.put("participant_id", readShadowModel(data.getJSONObject("shadow_model")).participant)
+            }
             db.insertOrThrow("sessions", null, fields)
         }
         for (stream in streams) {
@@ -274,8 +289,24 @@ class TelemetryArchive(database: File, private val legacy: File) {
         insertStream(id, "wearable_points", values)
     }
 
+    internal fun fitModel(id: String, participant: String, mode: String): ShadowModel {
+        val data = read(id)
+        require(data.getString("mode") == "baseline" && data.optString("signal_version") == "native-pcm-v1")
+        require(data.optString("participant_id") == participant && participantPattern.matches(participant))
+        val rows = data.getJSONArray("rows")
+        require(rows.length() > 0)
+        val end = rows.getJSONObject(rows.length() - 1)
+        require(end.getString("kind") == "end" &&
+            end.getString("code") in listOf("user_stop", "notification_stop", "session_limit", "monitor_limit"))
+        return fitShadow(id, participant, mode, end.getLong("ms"), readEnv(rows),
+            readCardiac(data.optJSONArray("ble_packets") ?: JSONArray()))
+    }
+
+    fun replay(id: String): Map<String, Any> = replayShadowSession(read(id))
+
     fun assign(id: String, selection: String?): String? = transaction {
         require(idPattern.matches(id) && exists(id))
+        check(read(id).isNull("shadow_model")) { "Shadow session identity is frozen; delete if incorrectly assigned" }
         val code = when {
             selection == null -> null
             selection == "new" -> generateSequence { "P-" + UUID.randomUUID().toString().replace("-", "").take(12) }

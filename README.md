@@ -276,3 +276,39 @@ sessioni BLE autorizzate e none altrimenti. L'analisi non usa valori futuri,
 non interpola, non tratta le attivazioni automatiche come etichette.
 Non sono ancora introdotte inferenza live o personalizzazione automatica.
 Vedere docs/qa-v0.11.md per la verifica su dispositivo.
+
+
+## Versione 0.12.0 — Real-time Inference Engine (shadow)
+
+Registrare una Calibrazione oppure Calibrazione + BLE, terminarla normalmente
+e assegnarla a un partecipante. Avviare Osservazione shadow live, selezionare
+esplicitamente la baseline della stessa persona e confermare la configurazione:
+environment, environment_hr o environment_hr_rmssd. Le modalità cardiache
+richiedono un sensore BLE connesso e una calibrazione con BLE. Nessuna
+assegnazione automatica; l'identità selezionata e il modello sono congelati
+per la sessione. Una sessione shadow assegnata erroneamente va eliminata.
+I profili comunicativi restano separati.
+
+Il motore robust-window-v1 usa feature causali su 10 s (rumore, movimento, HR)
+e la stima RMSSD BLE con supporto entro 60 s; richiede almeno 7 bin ambientali
+validi e freschezza 1,5 s, HR su almeno due timestamp validi, singolo segmento
+e gap non oltre 5 s. Nessuna imputazione né degradazione automatica a un
+modello con meno canali. Baseline su almeno 6 finestre disgiunte di 10 s o
+3 finestre di 60 s per RMSSD, tutte complete; mediana e MAD scalata
+(1,4826) con minimi 2 PCM, 0,2 m/s², 5 bpm, 5 ms. Score RMS delle deviazioni
+assolute normalizzate; soglia sperimentale 3. Astensione se manca una feature.
+Prima stima dopo almeno 10 s, successive distanziate almeno 5 s. La schermata
+diagnostica mostra lo stato tecnico, non emozioni o probabilità.
+Shadow non modifica la CAA; auto-compattazione euristica sospesa durante
+la sessione shadow. I segnali non misurano intenzione o disagio clinico.
+
+SQLite conserva shadow_model (snapshot) e shadow_points (stream). Il replay
+usa esattamente i prefissi di righe/pacchetti disponibili a ogni stima;
+il risultato riporta discrepanze, senza scrivere nuove inferenze.
+CSV schema 4 mantiene colonne precedenti e aggiunge shadow_*:
+righe kind=shadow, feature e deviazioni in ordine noise|motion|hr|rmssd,
+campi vuoti per assenza, snapshot JSON in Base64 URL-safe (non cifratura),
+indici di prefisso, status e score. Modello presente anche sulla riga end.
+Il framework statistico non usa score shadow come feature/target.
+Le soglie sono scelte tecniche non validate. Stessa persona, contesto e
+catena sensoriale devono essere confermati dall'operatore.

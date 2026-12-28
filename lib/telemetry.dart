@@ -6,6 +6,7 @@ import 'profile.dart';
 import 'wearable.dart';
 import 'ble_packet.dart';
 import 'device_bridge.dart';
+import 'live_shadow.dart';
 
 const telemetryModes = ['observation', 'baseline'];
 const observationCodes = ['observed_discomfort', 'observed_no_discomfort', 'uncertain'];
@@ -44,6 +45,10 @@ class TelemetrySession {
   final int activation, recovery;
   final bool bleEnabled;
   final String? participantId;
+  LiveShadowModel? _shadowModel;
+  LiveShadowModel? get shadowModel => _shadowModel;
+  List<LiveShadowPoint> _shadowPoints = const [];
+  List<LiveShadowPoint> get shadowPoints => _shadowPoints;
   List<BlePacket> _blePackets = const [];
   List<BlePacket> get blePackets => _blePackets;
   int? wearableStartMs;
@@ -134,6 +139,8 @@ class TelemetrySession {
     'wearable_start_ms': wearableStartMs,
     'wearable_points': wearablePoints.map((p) => p.toJson()).toList(),
     'participant_id': participantId,
+    'shadow_model': _shadowModel?.json,
+    'shadow_points': _shadowPoints.map((p) => p.toJson()).toList(),
     'ble_enabled': bleEnabled,
     'ble_packets': _blePackets.map((p) => p.toJson()).toList(),
   };
@@ -180,30 +187,70 @@ class TelemetrySession {
       ble.add(packet);
     }
     session._blePackets = List.unmodifiable(ble);
+    final model = j['shadow_model'];
+    if (model != null) {
+      session._shadowModel = LiveShadowModel.fromJson(Map<String, dynamic>.from(model as Map));
+      if (session._shadowModel!.participant != session.participantId ||
+          session.mode != 'observation' || session.signalVersion != 'native-pcm-v1') {
+        throw const FormatException('Associazione shadow non valida');
+      }
+    }
+    final rawShadow = j['shadow_points'] as List? ?? [];
+    if (rawShadow.length > 180 || (rawShadow.isNotEmpty && model == null)) {
+      throw const FormatException('Stime shadow non valide');
+    }
+    final shadow = <LiveShadowPoint>[];
+    for (final item in rawShadow) {
+      final point = LiveShadowPoint.fromJson(Map<String, dynamic>.from(item as Map));
+      if (point.ms > session.durationMs || point.rowCount >= session.rows.length ||
+          point.packetCount > ble.length || (shadow.isNotEmpty && point.ms <= shadow.last.ms)) {
+        throw const FormatException('Riferimenti shadow non validi');
+      }
+      shadow.add(point);
+    }
+    session._shadowPoints = List.unmodifiable(shadow);
     return session;
   }
   Uint8List csv() {
     final out = StringBuffer('schema,session_id,mode,elapsed_ms,kind,noise_pcm,movement_m_s2,'
         'detector_state,event_code,alert_id,tts_active,noise_threshold,movement_threshold,'
         'activation_s,recovery_s,heart_rate_bpm,hrv_rmssd_ms,health_source,age_at_read_ms,signal_version,'
-        'ble_bpm,ble_contact,ble_rr_ticks,ble_segment,ble_rmssd_ms,ble_rmssd_count,ble_rmssd_span_ms\r\n');
+        'ble_bpm,ble_contact,ble_rr_ticks,ble_segment,ble_rmssd_ms,ble_rmssd_count,ble_rmssd_span_ms,'
+        'shadow_algorithm,shadow_mode,shadow_baseline_id,shadow_model_b64,shadow_features,shadow_deviations,'
+        'shadow_score,shadow_status,shadow_reason,shadow_row_count,shadow_packet_count\r\n');
+    final model = _shadowModel;
+    void write(List<Object?> cells, {LiveShadowPoint? point, bool metadata = false}) {
+      final include = model != null && (point != null || metadata);
+      out.writeln([...cells,
+        include ? model.algorithm : '', include ? model.mode : '',
+        include ? model.baselineId : '', include ? model.encoded : '',
+        point?.vector(point.features) ?? '', point?.vector(point.deviations) ?? '',
+        point?.score ?? '', point?.status ?? '', point?.reason ?? '',
+        point?.rowCount ?? '', point?.packetCount ?? '',
+      ].join(','));
+    }
     for (final r in _rows) {
-      out.writeln([3, id, mode, r.ms, r.kind, r.noise?.toStringAsFixed(3) ?? '',
+      write([4, id, mode, r.ms, r.kind, r.noise?.toStringAsFixed(3) ?? '',
         r.motion?.toStringAsFixed(3) ?? '', r.state, r.code, r.alertId ?? '',
         r.tts ? 1 : 0, noiseThreshold, motionThreshold, activation, recovery,
-        '', '', '', '', signalVersion, '', '', '', '', '', '', ''].join(','));
+        '', '', '', '', signalVersion, '', '', '', '', '', '', ''], metadata: r.kind == 'end');
     }
     for (final p in wearablePoints) {
-      out.writeln([3, id, mode, p.elapsedMs, 'wearable', '', '', '', '', '', '',
+      write([4, id, mode, p.elapsedMs, 'wearable', '', '', '', '', '', '',
         noiseThreshold, motionThreshold, activation, recovery,
         p.metric == 'heart_rate_bpm' ? p.value : '',
-        p.metric == 'hrv_rmssd_ms' ? p.value : '', p.source, p.ageAtReadMs, signalVersion, '', '', '', '', '', '', ''].join(','));
+        p.metric == 'hrv_rmssd_ms' ? p.value : '', p.source, p.ageAtReadMs, signalVersion, '', '', '', '', '', '', '']);
     }
     for (final p in _blePackets) {
-      out.writeln([3, id, mode, p.ms, 'ble', '', '', '', '', '', '',
+      write([4, id, mode, p.ms, 'ble', '', '', '', '', '', '',
         noiseThreshold, motionThreshold, activation, recovery,
         '', '', '', '', signalVersion, p.bpm, p.contact, p.rrTicks.join('|'), p.segment,
-        p.rmssd?.toStringAsFixed(3) ?? '', p.rmssdCount ?? '', p.rmssdSpanMs ?? ''].join(','));
+        p.rmssd?.toStringAsFixed(3) ?? '', p.rmssdCount ?? '', p.rmssdSpanMs ?? '']);
+    }
+    for (final p in _shadowPoints) {
+      write([4, id, mode, p.ms, 'shadow', '', '', '', '', '', '',
+        noiseThreshold, motionThreshold, activation, recovery,
+        '', '', '', '', signalVersion, '', '', '', '', '', '', ''], point: p);
     }
     return Uint8List.fromList(utf8.encode(out.toString()));
   }

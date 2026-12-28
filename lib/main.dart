@@ -7,6 +7,7 @@ import 'package:permission_handler/permission_handler.dart';
 
 import 'device_bridge.dart';
 import 'ble_screen.dart';
+import 'live_shadow.dart';
 import 'profile.dart';
 import 'profile_editor.dart';
 import 'arasaac.dart';
@@ -90,7 +91,8 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
   Profile _profile = const Profile();
   ProfileStore? _store;
   String _profileStatus = 'Caricamento profilo…';
-  String? _recording, _recordingMode;
+  String? _recording, _recordingMode, _shadowMode;
+  LiveShadowPoint? _shadowPoint;
   int _recordingMs = 0;
   bool _recordingStarting = false, _canReview = false, _stopping = false;
   String _recordingStatus = '';
@@ -193,13 +195,66 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
       actions: [
         TextButton(onPressed: () => Navigator.pop(context), child: const Text('Annulla')),
         TextButton(onPressed: () => Navigator.pop(context, 'baseline'), child: const Text('Calibrazione')),
+        TextButton(onPressed: () => Navigator.pop(context, 'baseline_ble'), child: const Text('Calibrazione + BLE')),
+        TextButton(onPressed: () => Navigator.pop(context, 'shadow'), child: const Text('Osservazione shadow live')),
         TextButton(onPressed: () => Navigator.pop(context, 'wearable'), child: const Text('Osservazione + Health Connect')),
         TextButton(onPressed: () => Navigator.pop(context, 'ble'), child: const Text('Osservazione + BLE')),
         FilledButton(onPressed: () => Navigator.pop(context, 'observation'), child: const Text('Osservazione')),
       ],
     ));
     if (!mounted || mode == null || _recordingStarting) return;
-    if (mode == 'ble') {
+    String? shadowMode, baselineId, participant;
+    if (mode == 'shadow') {
+      try {
+        final sessions = await TelemetryStore.android(store).list();
+        if (!mounted) return;
+        final candidates = sessions.where((s) => s.mode == 'baseline' &&
+            s.signalVersion == 'native-pcm-v1' && s.participantId != null &&
+            s.rows.isNotEmpty && s.rows.last.kind == 'end' &&
+            const ['user_stop', 'notification_stop', 'session_limit', 'monitor_limit'].contains(s.rows.last.code)).toList();
+        if (candidates.isEmpty) {
+          setState(() => _recordingStatus = 'Registra e assegna prima una calibrazione completa a un partecipante.');
+          return;
+        }
+        final baseline = await showDialog<TelemetrySession>(context: context,
+            builder: (context) => SimpleDialog(
+          title: const Text('Seleziona calibrazione della stessa persona'),
+          children: [
+            const Padding(padding: EdgeInsets.all(16), child: Text(
+                'Usa solo una calibrazione autorizzata della stessa persona, '
+                'con telefono, posizione e condizioni confrontabili. '
+                'La sessione sarà associata al codice selezionato.')),
+            for (final s in candidates)
+              SimpleDialogOption(onPressed: () => Navigator.pop(context, s),
+                  child: Text('${s.participantId} · ${s.id}\n${s.durationMs ~/ 1000} s · ${s.bleEnabled ? "BLE" : "ambientale"}')),
+            SimpleDialogOption(onPressed: () => Navigator.pop(context), child: const Text('Annulla')),
+          ],
+        ));
+        if (!mounted || baseline == null) return;
+        baselineId = baseline.id;
+        participant = baseline.participantId;
+        shadowMode = await showDialog<String>(context: context, builder: (context) => SimpleDialog(
+          title: const Text('Configurazione shadow'),
+          children: [
+            const Padding(padding: EdgeInsets.all(16), child: Text(
+                'Stima sperimentale di deviazione, non probabilità di disagio. '
+                'Il motore non modifica le parole o la comunicazione. '
+                'Se manca un canale, si astiene. Conferma la registrazione autorizzata.')),
+            for (final entry in liveShadowModes.entries)
+              if (entry.key == 'environment' || baseline.bleEnabled)
+                SimpleDialogOption(onPressed: () => Navigator.pop(context, entry.key),
+                    child: Text(entry.value)),
+            SimpleDialogOption(onPressed: () => Navigator.pop(context), child: const Text('Annulla')),
+          ],
+        ));
+        if (!mounted || shadowMode == null) return;
+      } catch (_) {
+        if (mounted) setState(() => _recordingStatus = 'Calibrazioni non disponibili');
+        return;
+      }
+    }
+    if (mode == 'ble' || mode == 'baseline_ble' ||
+        (shadowMode != null && shadowMode != 'environment')) {
       final status = await DeviceBridge.bleStatus().catchError((Object _) => <String, dynamic>{});
       if (!mounted) return;
       if (status['ready'] != true) {
@@ -246,10 +301,18 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
         if (mounted) setState(() => _recordingStatus = 'Sensori non avviati. Riprova.');
         return;
       }
-      await DeviceBridge.sensorySession(mode);
+      if (shadowMode != null) {
+        await DeviceBridge.shadowSession(shadowMode, baselineId!, participant!);
+      } else {
+        await DeviceBridge.sensorySession(mode);
+      }
       await _refreshService();
     } catch (_) {
-      if (mounted) setState(() => _recordingStatus = 'Avvio sessione non riuscito.');
+      if (mounted) {
+        setState(() => _recordingStatus = mode == 'shadow'
+            ? 'Shadow non avviato: verifica copertura della calibrazione, partecipante e sensori.'
+            : 'Avvio sessione non riuscito.');
+      }
     } finally {
       if (mounted) setState(() => _recordingStarting = false);
     }
@@ -392,6 +455,10 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
         _motion = (status['motion'] as num?)?.toDouble();
         _recording = status['recording_id'] as String?;
         _recordingMode = status['mode'] as String?;
+        _shadowMode = status['shadow_mode'] as String?;
+        final rawShadow = status['shadow_point'];
+        _shadowPoint = rawShadow == null ? null :
+            LiveShadowPoint.fromJson(Map<String, dynamic>.from(rawShadow as Map));
         _recordingMs = (status['elapsed_ms'] as num?)?.toInt() ?? 0;
         _canReview = status['can_review'] == true;
         _recordingStatus = status['recording_status'] as String? ?? '';
@@ -400,7 +467,7 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
           _sensorStatus += ' · accelerometro lineare non disponibile';
         }
         if (active && state != previous && _autoCompact && !_help &&
-            _recordingMode != 'baseline') {
+            _recordingMode != 'baseline' && _shadowMode == null) {
           _compact = state == 'alert';
         }
       });
@@ -710,6 +777,11 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
                       Text(_voiceStatus, style: Theme.of(context).textTheme.bodySmall),
                     if (_profileStatus.isNotEmpty)
                       Text(_profileStatus, style: Theme.of(context).textTheme.bodySmall),
+                    if (_diagnostics && _shadowMode != null)
+                      Text('Shadow · ${liveShadowModes[_shadowMode]}\n'
+                          '${_shadowPoint?.label ?? "Raccolta finestra iniziale"}'
+                          '${_shadowPoint?.score == null ? "" : " · ${_shadowPoint!.score!.toStringAsFixed(2)}"}\n'
+                          'Deviazione tecnica, non stato emotivo.'),
                     if (_diagnostics)
                       Text('PCM: ${_noise?.toStringAsFixed(1) ?? "—"} '
                           '| Movimento: ${_motion?.toStringAsFixed(1) ?? "—"} m/s²\n'

@@ -48,13 +48,14 @@ class MainActivity : FlutterFragmentActivity() {
                     "bleStopScan" -> { SensoryService.bleStopScan(); result.success(null) }
                     "bleDisconnect" -> { SensoryService.bleDisconnect(); result.success(null) }
                     "archiveCount", "archiveIds", "archiveRead", "archiveWearable",
-                    "archiveAssign", "archiveDelete", "archiveDeleteAll" -> {
+                    "archiveAssign", "archiveDelete", "archiveDeleteAll", "archiveReplay" -> {
                         SensoryService.requireArchiveIdle()
                         val archive = TelemetryArchive.of(this)
                         when (call.method) {
                             "archiveCount" -> result.success(archive.count())
                             "archiveIds" -> result.success(archive.ids())
                             "archiveRead" -> result.success(archive.read(call.arguments as String).toString())
+                            "archiveReplay" -> result.success(archive.replay(call.arguments as String))
                             "archiveWearable" -> { archive.updateWearable(JSONObject(call.arguments as String)); result.success(null) }
                             "archiveAssign" -> result.success(archive.assign(
                                 call.argument<String>("id") ?: error("Missing id"), call.argument<String>("selection")))
@@ -73,6 +74,12 @@ class MainActivity : FlutterFragmentActivity() {
                     "sensoryStop" -> { SensoryService.stop(this); result.success(null) }
                     "sensorySession" -> {
                         SensoryService.beginSession(call.arguments as String)
+                        result.success(null)
+                    }
+                    "shadowSession" -> {
+                        check(lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED))
+                        SensoryService.beginSession(call.argument<String>("mode") ?: error("Missing mode"),
+                            call.argument<String>("baseline"), call.argument<String>("participant"))
                         result.success(null)
                     }
                     "sensoryAnnotate" -> {
